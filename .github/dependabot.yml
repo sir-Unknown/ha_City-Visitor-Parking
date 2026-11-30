@@ -47,6 +47,12 @@ updates:
       semver-major-days: 30
       semver-minor-days: 7
       semver-patch-days: 3
+    # typescript-eslint peers on typescript <6.1.0, so a typescript 7 bump
+    # cannot resolve and fails the whole npm update job. Remove this ignore
+    # once typescript-eslint supports typescript 7.
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     labels:
       - "javascript"
     multi-ecosystem-group: "dependencies"
