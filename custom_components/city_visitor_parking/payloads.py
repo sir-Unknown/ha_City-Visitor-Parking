@@ -316,7 +316,12 @@ def build_status_payload(
             local_iso(provider_window.end) if provider_window else None
         ),
         "balances": [
-            {"amount": balance.amount, "unit": balance.unit, "kind": balance.kind}
+            {
+                "amount": balance.amount,
+                "unit": balance.unit,
+                "kind": balance.kind,
+                "expires_at": local_iso(balance.expires_at),
+            }
             for balance in data.balances
         ],
         "permit_id": data.permit_id,

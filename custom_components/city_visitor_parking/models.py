@@ -83,6 +83,8 @@ class Balance:
     amount: float
     # Library balance unit; None when the provider reports none (a time balance).
     unit: str | None
+    # When the remaining amount lapses, in UTC; None when the provider reports none.
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)

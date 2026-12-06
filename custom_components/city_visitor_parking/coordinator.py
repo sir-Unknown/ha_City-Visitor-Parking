@@ -716,8 +716,28 @@ def _normalize_balances(permit: Permit) -> tuple[Balance, ...]:
         # both map to time; the first one is the primary balance, so it wins.
         if any(balance.kind == kind for balance in balances):
             continue
-        balances.append(Balance(kind=kind, amount=amount, unit=unit))
+        balances.append(
+            Balance(
+                kind=kind,
+                amount=amount,
+                unit=unit,
+                expires_at=_normalize_optional_datetime(
+                    get_attr(raw_balance, "expires_at")
+                ),
+            )
+        )
     return tuple(balances)
+
+
+def _normalize_optional_datetime(raw: object) -> datetime | None:
+    """Return a UTC datetime, or None when the value is missing or unreadable."""
+    if raw is None:
+        return None
+    try:
+        return _as_utc_datetime(raw)
+    except ValueError:
+        _LOGGER.debug("Ignoring an unreadable balance expiry")
+        return None
 
 
 def _normalize_balance_amount(raw: object) -> float | None:

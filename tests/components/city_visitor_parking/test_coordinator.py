@@ -689,6 +689,26 @@ def test_normalize_balances_handles_invalid_input() -> None:
     )
 
 
+def test_normalize_balances_reads_expiry_in_utc() -> None:
+    """A balance expiry becomes a UTC datetime; an unreadable one is unknown."""
+    permit = {
+        "balances": [
+            {"amount": 60, "unit": "MINUTE", "expires_at": "2026-12-31T23:59:59+01:00"},
+            {"amount": 2, "unit": "EURO", "expires_at": "not a date"},
+        ]
+    }
+
+    assert _normalize_balances(cast("Permit", permit)) == (
+        Balance(
+            kind="time",
+            amount=60,
+            unit="MINUTE",
+            expires_at=datetime(2026, 12, 31, 22, 59, 59, tzinfo=UTC),
+        ),
+        Balance(kind="money", amount=2, unit="EURO"),
+    )
+
+
 def test_normalize_helpers() -> None:
     """Normalization helpers should handle invalid input."""
     now = datetime(2025, 1, 1, 8, 0, tzinfo=UTC)

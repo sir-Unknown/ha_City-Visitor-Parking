@@ -196,8 +196,8 @@ async def test_ws_get_status_current_window(hass: HomeAssistant) -> None:
     assert response["window_start"] == dt_util.as_local(window.start).isoformat()
     assert response["window_end"] == dt_util.as_local(window.end).isoformat()
     assert response["balances"] == [
-        {"amount": 90, "unit": "MINUTE", "kind": "time"},
-        {"amount": 12.5, "unit": "EURO", "kind": "money"},
+        {"amount": 90, "unit": "MINUTE", "kind": "time", "expires_at": None},
+        {"amount": 12.5, "unit": "EURO", "kind": "money", "expires_at": None},
     ]
     assert "remaining_balance" not in response
     assert "balance_unit" not in response

@@ -253,6 +253,8 @@ class _BalanceSensor(CityVisitorParkingEntity):
                 "has_active_reservation": active_count > 0,
                 # The amount in the balance's own unit: minutes, euros or uses.
                 "remaining_balance": balance.amount,
+                # When the balance lapses; None when the provider reports none.
+                "expires_at": local_iso(balance.expires_at),
             }
         )
         self._attr_native_value = self._native_balance_value(balance.amount)

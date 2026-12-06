@@ -62,7 +62,12 @@ def test_build_status_payload_includes_parking_area_status_response_contract() -
     data = CoordinatorData(
         permit_id="permit-1",
         balances=(
-            Balance(kind="time", amount=EXPECTED_REMAINING_MINUTES, unit="MINUTE"),
+            Balance(
+                kind="time",
+                amount=EXPECTED_REMAINING_MINUTES,
+                unit="MINUTE",
+                expires_at=datetime(2025, 12, 31, 23, 0, tzinfo=UTC),
+            ),
             Balance(kind="money", amount=EXPECTED_MONEY_BALANCE, unit="EURO"),
         ),
         paid_hours=(current_window,),
@@ -85,10 +90,21 @@ def test_build_status_payload_includes_parking_area_status_response_contract() -
     # Local time with offset: 09:30 UTC is 10:30 in Amsterdam.
     assert payload["window_start"] == "2025-01-06T10:30:00+01:00"
     assert payload["window_end"] == "2025-01-06T11:45:00+01:00"
-    # Every balance in permit order, with its kind so the card needs no unit map.
+    # Every balance in permit order, with its kind so the card needs no unit map,
+    # and its expiry in local time: 23:00 UTC on 31 December is midnight in Amsterdam.
     assert payload["balances"] == [
-        {"amount": EXPECTED_REMAINING_MINUTES, "unit": "MINUTE", "kind": "time"},
-        {"amount": EXPECTED_MONEY_BALANCE, "unit": "EURO", "kind": "money"},
+        {
+            "amount": EXPECTED_REMAINING_MINUTES,
+            "unit": "MINUTE",
+            "kind": "time",
+            "expires_at": "2026-01-01T00:00:00+01:00",
+        },
+        {
+            "amount": EXPECTED_MONEY_BALANCE,
+            "unit": "EURO",
+            "kind": "money",
+            "expires_at": None,
+        },
     ]
 
 

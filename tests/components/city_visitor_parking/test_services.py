@@ -1732,7 +1732,12 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
     assert response["window_kind"] == "next"
     assert response["permit_id"] == "permit1"
     assert response["balances"] == [
-        {"amount": EXPECTED_REMAINING_MINUTES, "unit": None, "kind": "time"}
+        {
+            "amount": EXPECTED_REMAINING_MINUTES,
+            "unit": None,
+            "kind": "time",
+            "expires_at": None,
+        }
     ]
     assert response["stale"] is False
     # Times carry the Home Assistant time zone offset, so 09:00 UTC reads 10:00.

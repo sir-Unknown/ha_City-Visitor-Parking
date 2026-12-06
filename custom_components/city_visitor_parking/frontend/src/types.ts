@@ -141,6 +141,11 @@ export type BalancePayload = {
   /** Library balance unit (`MINUTE`, `EURO`, `TIMES`), or `null` for a time balance without unit. */
   unit: string | null;
   kind: BalanceKind;
+  /**
+   * When the balance lapses, as ISO 8601 local time with offset; `null` or absent
+   * when unknown (older integration versions do not send it).
+   */
+  expires_at?: string | null;
 };
 
 /** Normalized parking area status state consumed by the reservation card UI. */
