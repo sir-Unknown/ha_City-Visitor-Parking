@@ -3,7 +3,7 @@
   <br>
   City Visitor Parking
   <br>
-  <sub><span style="font-size: 0.7em;">Beheer bezoekersparkeren in Home Assistant</span></sub>
+  <sub><span style="font-size: 0.7em;">Manage visitor parking in Home Assistant</span></sub>
 </h1>
 
 <p align="center">
@@ -167,10 +167,8 @@ More information:
 
 ### English
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)<!-- ha-marketplace:exclude-end -->
 - [Configuration](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuration)
 - [Lovelace Cards](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Lovelace-Cards)
 - [Services](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Services)
@@ -181,10 +179,8 @@ More information:
 
 ### Nederlands
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)<!-- ha-marketplace:exclude-end -->
 - [Configuration](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuratie)
 - [Services](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Diensten)
 - [Troubleshooting](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Probleemoplossing)
