@@ -84,4 +84,7 @@ async def async_get_config_entry_diagnostics(
                 CONF_OPERATING_TIME_OVERRIDES, {}
             ),
         },
+        # Sanitized by the library; its shape follows the provider API, so it is
+        # passed on unchanged.
+        "provider": entry.runtime_data.provider.diagnostics(),
     }

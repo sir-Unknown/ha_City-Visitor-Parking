@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -102,9 +102,15 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
     coordinator_typed: CityVisitorParkingCoordinator = cast(
         "CityVisitorParkingCoordinator", coordinator
     )
+    provider_diagnostics = {
+        "provider_id": "dvsportal",
+        "responses": [{"method": "GET", "path": "/api/{id}", "status": 200}],
+    }
+    provider = MagicMock()
+    provider.diagnostics.return_value = provider_diagnostics
     entry.runtime_data = CityVisitorParkingRuntimeData(
         client=AsyncMock(),
-        provider=AsyncMock(),
+        provider=provider,
         provider_config=ProviderConfig(
             provider_id="dvsportal",
             municipality_name="City",
@@ -135,3 +141,4 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
         {"kind": "time", "unit": None},
         {"kind": "money", "unit": "EURO"},
     ]
+    assert diagnostics["provider"] == provider_diagnostics
