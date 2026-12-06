@@ -480,6 +480,7 @@ README should cover:
 
 - The Home Assistant Marketplace shows `README.<language>.md` matching the user's language and falls back to `README.md`. Keep `README.nl.md` aligned with `README.md` in structure and content; English stays canonical.
 - Put GitHub-only content (install badges, language hints, install-only links) between `<!-- ha-marketplace:exclude-start -->` and `<!-- ha-marketplace:exclude-end -->` in every README; the Marketplace already has an install button.
+- A section runs from a start marker to the next end marker, and to the end of the README without one: always close it. Markers inside code are text. To drop single list items without leaving a blank line (which makes the list loose), put the start marker at the end of the previous item and the end marker at the end of the last dropped item, as in the Documentation lists.
 - Use absolute URLs for links that must work in the Marketplace; relative links to other repository files do not resolve there. Relative links are only acceptable inside excluded sections.
 - `categories` in `manifest.json` is optional for custom integrations but the Marketplace catalog uses it. Keep it set.
 
