@@ -12,5 +12,5 @@
   "issue_tracker": "https://github.com/sir-Unknown/ha_City-Visitor-Parking/issues",
   "loggers": ["pycityvisitorparking"],
   "requirements": ["pycityvisitorparking==0.7.1b4"],
-  "version": "0.7.1-amsterdam-provider.4"
+  "version": "0.7.1-amsterdam-provider.5"
 }
