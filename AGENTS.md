@@ -90,7 +90,7 @@ Stable releases (`vX.Y.Z`) are built from `main` and pin the latest stable `pyci
 - Keep the feature branch current by merging `main` into it before tagging a pre-release.
 - Tag the head of the feature branch with an annotated tag `vX.Y.Z-<branch-slug>.N`, for example `v0.1.43-rotterdam-provider.1`. `X.Y.Z` is the next stable version; `N` is the next free number for that name. Never move or reuse a published tag; fix problems with a new number.
 - Wait for the `Validate` run on the tag to succeed, then create the draft pre-release from the existing tag: `gh release create <tag> --verify-tag --prerelease --draft --target <branch>`.
-- The top of the release body MUST state plainly what the pre-release is for (for example "test Rotterdam provider"), which branch it is built from, and what is known to be untested, so testers cannot mistake it for a general update. Keep the release title to the tag.
+- Write the release body from `.github/prerelease-notes.md` (see "Pre-release notes" below), so testers cannot mistake a pre-release for a general update. Keep the release title to the tag.
 - `release.yml` builds with the requirement pinned in `manifest.json` on the tagged commit. A `**PyPI:**` or `**Commit:**` line in the release body overrides it; leave both out unless a different library build is needed.
 - Merge the pull request only after the pre-release was tested and approved. A pull request that pins a library pre-release cannot merge: the `Release policy` check fails until the branch pins the latest stable release.
 - Two features that must be tested together go on a temporary integration branch from `main` that merges both; delete it after testing.
@@ -102,6 +102,7 @@ Stable releases (`vX.Y.Z`) are built from `main` and pin the latest stable `pyci
 Steps, for example for branch `fix/some-change`:
 
 ```bash
+cp .github/prerelease-notes.md notes.md                          # fill it in
 git tag -a v0.1.43-some-change.1 -m "Pre-release: test some change"
 git push origin v0.1.43-some-change.1
 gh run list --workflow Validate --branch v0.1.43-some-change.1   # wait for success
@@ -109,6 +110,18 @@ gh release create v0.1.43-some-change.1 --verify-tag --prerelease --draft \
   --target fix/some-change --title v0.1.43-some-change.1 --notes-file notes.md
 gh release edit v0.1.43-some-change.1 --draft=false               # publish when asked
 ```
+
+### Pre-release notes
+
+Home Assistant shows the release body in its update dialog, right above the Update button. Write it for the person who clicks Update, not for a reviewer:
+
+- **Caution block:** one plain sentence: what is tested, that it is not a stable release, and what is not verified. No heading inside the block: the update dialog runs a heading into the text after it.
+- **Action first:** when this version fixes a problem of an earlier pre-release, the first section says what went wrong for the user, what to do, and what happens then.
+- **Cumulative list:** `New since <last stable version>` lists every change of the pre-release series, one line each, in what the user notices. Testers then never need the notes of earlier pre-releases.
+- **Close** with what to keep disabled while testing and a short link where to report.
+- **Leave out:** tracebacks and exception names, branch names, pull request numbers other than the report link, library pins, and implementation detail. They belong in the pull request.
+- **No pins in the body:** a `**PyPI:**` or `**Commit:**` line is the build override described above, not information for testers.
+- **Stable releases:** the same applies to the Release Drafter header in `release-drafter-base.yml`.
 
 ### Pre-releases across both repositories
 
