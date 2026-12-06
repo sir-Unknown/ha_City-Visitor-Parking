@@ -1,9 +1,9 @@
 <h1 align="center">
   <img src="https://raw.githubusercontent.com/sir-Unknown/ha_City-Visitor-Parking/main/custom_components/city_visitor_parking/brand/icon@2x.png" alt="City Visitor Parking" height="80">
   <br>
-  City Visitor Parking
+  Bezoekersparkeren
   <br>
-  <sub><span style="font-size: 0.7em;">Beheer bezoekersparkeren in Home Assistant</span></sub>
+  <sub><span style="font-size: 0.7em;">Start, wijzig en stop parkeersessies voor je bezoek, met de bezoekersparkeervergunning van je gemeente, rechtstreeks vanuit Home Assistant</span></sub>
 </h1>
 
 <p align="center">
