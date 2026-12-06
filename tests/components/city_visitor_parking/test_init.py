@@ -946,3 +946,105 @@ async def test_regular_permit_id_is_not_checked(
     )
 
     provider.list_permits.assert_not_awaited()
+
+
+async def test_login_code_that_is_the_permit_id_is_left_alone(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """For most providers the login code is the permit ID: setup must not touch it.
+
+    Registering an entity under its own unique ID again raised ValueError and the
+    entry no longer loaded (DVS Portal and The Hague entries).
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_PROVIDER_ID: "dvsportal",
+            CONF_MUNICIPALITY: "Rijswijk",
+            CONF_PERMIT_ID: "32600",
+            CONF_USERNAME: "32600",
+            CONF_PASSWORD: "pass",
+        },
+        unique_id="dvsportal:32600:rijswijk",
+        title="Rijswijk - 32600",
+    )
+    entry.add_to_hass(hass)
+    sensor = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "dvsportal:32600:rijswijk:active_reservations",
+        config_entry=entry,
+        suggested_object_id="rijswijk_32600_actieve_reserveringen",
+    )
+
+    provider = await _setup_with_permits(hass, monkeypatch, entry, [{"id": "32600"}])
+
+    assert entry.data[CONF_PERMIT_ID] == "32600"
+    assert entry.unique_id == "dvsportal:32600:rijswijk"
+    assert entry.title == "Rijswijk - 32600"
+    unchanged = er.async_get(hass).async_get(sensor.entity_id)
+    assert unchanged is not None
+    assert unchanged.unique_id == "dvsportal:32600:rijswijk:active_reservations"
+    provider.list_permits.assert_not_awaited()
+    assert not ir.async_get(hass).async_get_issue(
+        DOMAIN, init_module.permit_id_replaced_issue_id(entry.entry_id)
+    )
+
+
+async def test_login_code_replacement_skips_an_unchanged_permit_id(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """Nothing changes when the provider's permit ID is the stored one."""
+    entry = _login_code_entry()
+    entry.add_to_hass(hass)
+    sensor = er.async_get(hass).async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "amsterdam:139681:amsterdam:paid_parking",
+        config_entry=entry,
+        suggested_object_id="amsterdam_139681_paid_parking",
+    )
+
+    await _setup_with_permits(hass, monkeypatch, entry, [{"id": "139681"}])
+
+    assert entry.data[CONF_PERMIT_ID] == "139681"
+    unchanged = er.async_get(hass).async_get(sensor.entity_id)
+    assert unchanged is not None
+    assert unchanged.unique_id == "amsterdam:139681:amsterdam:paid_parking"
+
+
+async def test_login_code_replacement_is_skipped_on_a_unique_id_conflict(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """A conflict leaves everything as it was and setup still succeeds."""
+    entry = _login_code_entry()
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    moved = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "amsterdam:139681:amsterdam:paid_parking",
+        config_entry=entry,
+        suggested_object_id="amsterdam_139681_paid_parking",
+    )
+    # Something else already owns the unique ID the sensor would move to.
+    other = MockConfigEntry(domain=DOMAIN, data={}, title="Other")
+    other.add_to_hass(hass)
+    registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "amsterdam:4242:amsterdam:paid_parking",
+        config_entry=other,
+        suggested_object_id="other_paid_parking",
+    )
+
+    await _setup_with_permits(hass, monkeypatch, entry, [{"id": "4242"}])
+
+    assert entry.data[CONF_PERMIT_ID] == "139681"
+    assert entry.unique_id == "amsterdam:139681:amsterdam"
+    still = registry.async_get(moved.entity_id)
+    assert still is not None
+    assert still.unique_id == "amsterdam:139681:amsterdam:paid_parking"
+    assert not ir.async_get(hass).async_get_issue(
+        DOMAIN, init_module.permit_id_replaced_issue_id(entry.entry_id)
+    )

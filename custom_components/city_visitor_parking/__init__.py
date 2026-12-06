@@ -98,6 +98,9 @@ _LEGACY_SENSOR_KEYS: Final[Mapping[str, str]] = {
 _PAID_PARKING_RENAMED_ISSUE_ID: Final = "paid_parking_renamed"
 # Repair issue (per entry) telling that a login code stored as permit ID was replaced.
 _PERMIT_ID_REPLACED_ISSUE: Final = "permit_id_replaced"
+# Providers whose earlier versions stored the login code as the entry's permit ID. For
+# the others the login code is the permit ID, so their entries are never touched.
+_LOGIN_CODE_PERMIT_ID_PROVIDERS: Final = frozenset({"amsterdam"})
 
 
 def permit_id_replaced_issue_id(entry_id: str) -> str:
@@ -452,15 +455,21 @@ async def _async_replace_login_code_permit_id(
 ) -> None:
     """Replace a login code that an older version stored as the entry's permit ID.
 
-    The login code then showed in the entry title, the device name and entity IDs.
-    A login code is never a permit ID: when the account has exactly one permit, its
-    ID replaces the login code there. Entity unique IDs move along, so history
-    stays; entity IDs that contain the login code are renamed and a repair tells
-    the user to update automations. Nothing changes when the account has several
-    permits or another entry already uses the permit.
+    Only for providers in ``_LOGIN_CODE_PERMIT_ID_PROVIDERS``. The login code then
+    showed in the entry title, the device name and entity IDs. When the account has
+    exactly one permit and its ID differs from the stored one, it replaces the login
+    code there. Entity unique IDs move along, so history stays; entity IDs that
+    contain the login code are renamed and a repair tells the user to update
+    automations. Nothing changes when the account has several permits, when the
+    permit is already used by another entry or entity, or when anything is unsure:
+    this must never keep the entry from loading.
     """
     old_permit_id = entry.data.get(CONF_PERMIT_ID)
-    if not old_permit_id or old_permit_id != entry.data.get(CONF_USERNAME):
+    if (
+        entry.data.get(CONF_PROVIDER_ID) not in _LOGIN_CODE_PERMIT_ID_PROVIDERS
+        or not old_permit_id
+        or old_permit_id != entry.data.get(CONF_USERNAME)
+    ):
         return
     try:
         permits = await provider.list_permits()
@@ -480,6 +489,8 @@ async def _async_replace_login_code_permit_id(
         )
         return
     new_permit_id = permit_ids.pop()
+    if new_permit_id == old_permit_id:
+        return
     municipality = str(entry.data.get(CONF_MUNICIPALITY))
     new_unique_id = build_unique_id(
         ProviderConfig(
@@ -504,20 +515,40 @@ async def _async_replace_login_code_permit_id(
     registry = er.async_get(hass)
     old_unique_prefix = f"{entry.unique_id}:"
     old_slug, new_slug = slugify(old_permit_id), slugify(new_permit_id)
-    renamed_entity_ids = 0
-    for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+    unique_id_updates: dict[str, str] = {}
+    entity_id_updates: dict[str, str] = {}
+    claimed_entity_ids: set[str] = set()
+    entries = er.async_entries_for_config_entry(registry, entry.entry_id)
+    for registry_entry in entries:
         if registry_entry.unique_id.startswith(old_unique_prefix):
             key = registry_entry.unique_id.removeprefix(old_unique_prefix)
-            registry.async_update_entity(
-                registry_entry.entity_id, new_unique_id=f"{new_unique_id}:{key}"
+            target = f"{new_unique_id}:{key}"
+            owner = registry.async_get_entity_id(
+                registry_entry.domain, registry_entry.platform, target
             )
+            if owner is not None and owner != registry_entry.entity_id:
+                _LOGGER.warning(
+                    "Not replacing the login code used as permit ID: %s "
+                    "is already registered; delete the entity that is no longer needed",
+                    owner,
+                )
+                return
+            unique_id_updates[registry_entry.entity_id] = target
         domain, object_id = registry_entry.entity_id.split(".", 1)
         new_entity_id = f"{domain}.{object_id.replace(old_slug, new_slug, 1)}"
-        if old_slug in object_id and not registry.async_is_registered(new_entity_id):
-            registry.async_update_entity(
-                registry_entry.entity_id, new_entity_id=new_entity_id
-            )
-            renamed_entity_ids += 1
+        if (
+            old_slug in object_id
+            and not registry.async_is_registered(new_entity_id)
+            and new_entity_id not in claimed_entity_ids
+        ):
+            entity_id_updates[registry_entry.entity_id] = new_entity_id
+            claimed_entity_ids.add(new_entity_id)
+    # Every change is checked above, so applying them cannot fail halfway.
+    for entity_id, target in unique_id_updates.items():
+        registry.async_update_entity(entity_id, new_unique_id=target)
+    for entity_id, target in entity_id_updates.items():
+        registry.async_update_entity(entity_id, new_entity_id=target)
+    renamed_entity_ids = len(entity_id_updates)
 
     old_title = f"{municipality} - {old_permit_id}"
     title = (
