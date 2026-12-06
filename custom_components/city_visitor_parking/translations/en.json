@@ -78,9 +78,11 @@
         "description": "Customize parking behavior for this permit: configure custom paid parking hours per day, set free parking days, and manage automatic reservation ending.",
         "data": {
           "auto_end_reservation_when_free": "Automatically end reservations when parking is free",
+          "favorite_parking_areas": "Favorite parking areas",
           "default_parking_area": "Default parking area"
         },
         "data_description": {
+          "favorite_parking_areas": "IDs of parking areas to add to this permit's parking areas. Their paid parking hours are updated together with the permit, and they can be chosen in the card and as the default parking area.",
           "default_parking_area": "Parking area that is preselected in the card and used when a reservation does not name a parking area. The parking area status sensors follow this parking area."
         },
         "sections": {
@@ -136,7 +138,9 @@
     "error": {
       "invalid_time_range": "End time must be after start time.",
       "invalid_override_format": "Enter time ranges in the format HH:MM-HH:MM, separated by commas.",
-      "invalid_free_date_format": "Enter dates as DD-MM (e.g. 25-12) or DD-MM-YYYY (e.g. 18-04-2025), separated by commas."
+      "invalid_free_date_format": "Enter dates as DD-MM (e.g. 25-12) or DD-MM-YYYY (e.g. 18-04-2025), separated by commas.",
+      "invalid_parking_area": "This parking area ID is unknown. Check the ID and try again.",
+      "cannot_connect": "Unable to connect. Check your network connection and try again."
     }
   },
   "services": {

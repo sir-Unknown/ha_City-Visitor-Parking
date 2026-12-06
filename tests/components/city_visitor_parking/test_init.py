@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -33,6 +33,7 @@ from custom_components.city_visitor_parking.config_flow import (
 )
 from custom_components.city_visitor_parking.const import (
     CONF_AUTO_END,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_MUNICIPALITY,
     CONF_OPERATING_TIME_OVERRIDES,
     CONF_PERMIT_ID,
@@ -191,6 +192,27 @@ async def test_update_listener_skips_reload_without_override_change(
     await hass.async_block_till_done()
 
     reload_mock.assert_not_awaited()
+
+
+async def test_update_listener_refreshes_on_favorite_parking_area_change(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """New favorite parking areas are fetched by a refresh, without a reload."""
+    entry = await _setup_entry(hass, monkeypatch)
+    provider = cast("AsyncMock", entry.runtime_data.provider)
+
+    reload_mock = AsyncMock()
+    monkeypatch.setattr(hass.config_entries, "async_reload", reload_mock)
+
+    hass.config_entries.async_update_entry(
+        entry,
+        options={CONF_FAVORITE_PARKING_AREAS: ["2222"]},
+    )
+    await hass.async_block_till_done()
+
+    reload_mock.assert_not_awaited()
+    provider.fetch_all.assert_awaited_with(reservation_target_ids=["2222"])
+    assert entry.runtime_data.favorite_parking_areas == ["2222"]
 
 
 async def test_register_frontend_assets(

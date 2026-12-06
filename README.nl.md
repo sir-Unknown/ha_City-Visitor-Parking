@@ -43,6 +43,7 @@ Met deze integratie kun je:
 - een parkeersessie starten, wijzigen en stoppen
 - snel een opgeslagen kenteken kiezen
 - het parkeergebied kiezen bij vergunningen voor meerdere parkeergebieden
+- favoriete parkeergebieden met hun betaaltijden bewaren, bij gemeenten waar je zelf een parkeergebied invult (**Instellingen** → **Apparaten & diensten** → **City Visitor Parking** → **Configureren**)
 - direct zien of parkeren betaald of gratis is
 - bezoekersparkeren automatiseren met Home Assistant-automatiseringen en -scripts
 

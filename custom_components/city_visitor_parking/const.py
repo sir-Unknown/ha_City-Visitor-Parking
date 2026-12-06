@@ -24,6 +24,7 @@ CONF_AUTO_END: Final = "auto_end_reservation_when_free"
 CONF_FREE_DATES: Final = "free_dates"
 CONF_FREE_WEEKDAYS: Final = "free_weekdays"
 CONF_DEFAULT_PARKING_AREA: Final = "default_parking_area"
+CONF_FAVORITE_PARKING_AREAS: Final = "favorite_parking_areas"
 
 ATTR_LICENSE_PLATE: Final = "license_plate"
 ATTR_NAME: Final = "name"

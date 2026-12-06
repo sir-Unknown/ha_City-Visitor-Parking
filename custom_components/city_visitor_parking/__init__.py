@@ -37,6 +37,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_DEFAULT_PARKING_AREA,
     CONF_DEMO_MODE,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_FREE_DATES,
     CONF_FREE_WEEKDAYS,
     CONF_GUI_URL,
@@ -54,7 +55,7 @@ from .coordinator import (
     async_create_permit_issue,
     permit_not_found_issue_id,
 )
-from .helpers import normalize_override_windows
+from .helpers import normalize_override_windows, normalize_parking_area_ids
 from .models import AutoEndState, OperatingTimeOverrides, ProviderConfig
 from .runtime_data import CityVisitorParkingRuntimeData
 from .services import async_setup_services
@@ -349,6 +350,9 @@ async def async_setup_entry(
         free_weekdays=list(raw_free_weekdays)
         if isinstance(raw_free_weekdays, list)
         else [],
+        favorite_parking_areas=normalize_parking_area_ids(
+            entry.options.get(CONF_FAVORITE_PARKING_AREAS)
+        ),
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -400,14 +404,20 @@ async def _async_update_listener(
         # Reload so the coordinator recomputes availability with new windows.
         await hass.config_entries.async_reload(entry.entry_id)
         return
+    favorite_parking_areas = normalize_parking_area_ids(
+        entry.options.get(CONF_FAVORITE_PARKING_AREAS)
+    )
+    favorites_changed = favorite_parking_areas != runtime.favorite_parking_areas
+    runtime.favorite_parking_areas = favorite_parking_areas
     data = runtime.coordinator.data
     default_parking_area = entry.options.get(CONF_DEFAULT_PARKING_AREA)
-    if (
+    if favorites_changed or (
         data.parking_areas
         and data.parking_areas[0].parking_area_id != default_parking_area
     ):
-        # The default parking area only changes which windows the permit-level state
-        # uses; a refresh recomputes it without reloading the entry.
+        # The coordinator reads both options on every update: favorites change which
+        # parking areas it fetches, the default parking area which windows the
+        # permit-level state uses. A refresh applies them without reloading the entry.
         await runtime.coordinator.async_request_refresh()
 
 

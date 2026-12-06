@@ -156,8 +156,8 @@ async def test_start_reservation_returns_the_confirmed_reservation(
 
     assert response == {
         "reservation_id": "res-new",
-        "start_time": start.isoformat(),
-        "end_time": end.isoformat(),
+        "start_time": dt_util.as_local(start).isoformat(),
+        "end_time": dt_util.as_local(end).isoformat(),
         "status": status,
         "attempts": 1,
     }
@@ -1680,7 +1680,8 @@ async def test_service_list_reservations_stale(hass: HomeAssistant) -> None:
 
 
 async def test_service_get_status_response(hass: HomeAssistant) -> None:
-    """Get status should return effective and provider windows."""
+    """Get status should return effective and provider windows in local time."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
     await async_setup_services(hass)
 
     entry, device, _provider = _create_entry_with_device(
@@ -1693,7 +1694,8 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
             CONF_AUTO_END: True,
         },
     )
-    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    # 08:00 in Amsterdam, before the 11:00-12:00 local override.
+    now = datetime(2025, 1, 6, 7, 0, tzinfo=UTC)
 
     provider_range = TimeRange(
         start=datetime(2025, 1, 6, 9, 0, tzinfo=UTC),
@@ -1733,18 +1735,21 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
         {"amount": EXPECTED_REMAINING_MINUTES, "unit": None, "kind": "time"}
     ]
     assert response["stale"] is False
+    # Times carry the Home Assistant time zone offset, so 09:00 UTC reads 10:00.
     assert response["provider_windows_today"] == [
         {
-            "start": "2025-01-06T09:00:00+00:00",
-            "end": "2025-01-06T17:00:00+00:00",
+            "start": "2025-01-06T10:00:00+01:00",
+            "end": "2025-01-06T18:00:00+01:00",
         }
     ]
     assert response["effective_windows_today"] == [
         {
-            "start": effective_range.start.isoformat(),
-            "end": effective_range.end.isoformat(),
+            "start": "2025-01-06T11:00:00+01:00",
+            "end": "2025-01-06T12:00:00+01:00",
         }
     ]
+    assert response["window_start"] == "2025-01-06T11:00:00+01:00"
+    assert response["next_change_time"] == "2025-01-06T11:00:00+01:00"
 
 
 async def test_service_get_status_stale(hass: HomeAssistant) -> None:
@@ -1843,11 +1848,14 @@ async def test_service_get_status_stale_recomputes_consistent_windows(
     assert response["state"] == "free"
     assert response["is_paid_now"] is False
     assert response["window_kind"] == "next"
-    assert response["next_change_time"] == effective_range.start.isoformat()
+    assert (
+        response["next_change_time"]
+        == dt_util.as_local(effective_range.start).isoformat()
+    )
     assert response["effective_windows_today"] == [
         {
-            "start": effective_range.start.isoformat(),
-            "end": effective_range.end.isoformat(),
+            "start": dt_util.as_local(effective_range.start).isoformat(),
+            "end": dt_util.as_local(effective_range.end).isoformat(),
         }
     ]
 
@@ -2150,6 +2158,7 @@ def _create_entry_with_device(
         operating_time_overrides={},
         free_dates="",
         free_weekdays=[],
+        favorite_parking_areas=[],
     )
     entry.runtime_data = runtime
 

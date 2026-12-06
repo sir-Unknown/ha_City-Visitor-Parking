@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.city_visitor_parking.const import STATE_FREE, STATE_PAID
 from custom_components.city_visitor_parking.models import (
@@ -18,6 +23,9 @@ from custom_components.city_visitor_parking.payloads import (
     reservation_payload,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 PAID_PARKING_STATUS_RESPONSE_KEYS = {
     "state",
     "window_kind",
@@ -28,6 +36,20 @@ PAID_PARKING_STATUS_RESPONSE_KEYS = {
 }
 EXPECTED_REMAINING_MINUTES = 15
 EXPECTED_MONEY_BALANCE = 7.5
+
+
+@pytest.fixture(autouse=True)
+def _amsterdam_time_zone() -> Iterator[None]:
+    """Format payload times in a time zone with an offset from UTC."""
+    previous = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(ZoneInfo("Europe/Amsterdam"))
+    yield
+    dt_util.set_default_time_zone(previous)
+
+
+def _local(value: datetime) -> str:
+    """Return ``value`` as payloads format it: local time with its offset."""
+    return dt_util.as_local(value).isoformat()
 
 
 def test_build_status_payload_includes_parking_area_status_response_contract() -> None:
@@ -60,8 +82,9 @@ def test_build_status_payload_includes_parking_area_status_response_contract() -
     assert payload.keys() >= PAID_PARKING_STATUS_RESPONSE_KEYS
     assert payload["state"] == STATE_PAID
     assert payload["window_kind"] == "current"
-    assert payload["window_start"] == current_window.start.isoformat()
-    assert payload["window_end"] == current_window.end.isoformat()
+    # Local time with offset: 09:30 UTC is 10:30 in Amsterdam.
+    assert payload["window_start"] == "2025-01-06T10:30:00+01:00"
+    assert payload["window_end"] == "2025-01-06T11:45:00+01:00"
     # Every balance in permit order, with its kind so the card needs no unit map.
     assert payload["balances"] == [
         {"amount": EXPECTED_REMAINING_MINUTES, "unit": "MINUTE", "kind": "time"},
@@ -125,6 +148,7 @@ def test_build_status_payload_reports_each_parking_area_with_its_own_window() ->
             ParkingArea(
                 parking_area_id="630",
                 name="630",
+                description="Zone 7",
                 paid_hours=(later,),
                 paid_parking_status=free,
             ),
@@ -139,20 +163,22 @@ def test_build_status_payload_reports_each_parking_area_with_its_own_window() ->
         {
             "parking_area_id": "10",
             "name": "10",
+            "description": None,
             "state": STATE_PAID,
-            "next_change_time": current.end.isoformat(),
+            "next_change_time": _local(current.end),
             "window_kind": "current",
-            "window_start": current.start.isoformat(),
-            "window_end": current.end.isoformat(),
+            "window_start": _local(current.start),
+            "window_end": _local(current.end),
         },
         {
             "parking_area_id": "630",
             "name": "630",
+            "description": "Zone 7",
             "state": STATE_FREE,
-            "next_change_time": later.start.isoformat(),
+            "next_change_time": _local(later.start),
             "window_kind": "next",
-            "window_start": later.start.isoformat(),
-            "window_end": later.end.isoformat(),
+            "window_start": _local(later.start),
+            "window_end": _local(later.end),
         },
     ]
 
@@ -223,13 +249,13 @@ def test_reservation_payload_uses_the_paid_window_of_its_own_parking_area() -> N
 
     # Running now: the window that is paid right now.
     assert _window(now - timedelta(minutes=30), 2) == (
-        today.start.isoformat(),
-        today.end.isoformat(),
+        _local(today.start),
+        _local(today.end),
     )
     # Planned for tomorrow: tomorrow's window, not today's.
     assert _window(now + timedelta(hours=24), 2) == (
-        tomorrow.start.isoformat(),
-        tomorrow.end.isoformat(),
+        _local(tomorrow.start),
+        _local(tomorrow.end),
     )
     # Entirely in free time (tonight): no paid window applies.
     assert _window(now + timedelta(hours=12), 2) == (None, None)

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from pycityvisitorparking.exceptions import ProviderError, ValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.city_visitor_parking.config_flow import (
@@ -15,6 +18,7 @@ from custom_components.city_visitor_parking.config_flow import (
 from custom_components.city_visitor_parking.const import (
     CONF_AUTO_END,
     CONF_DEFAULT_PARKING_AREA,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_FREE_DATES,
     CONF_MUNICIPALITY,
     CONF_OPERATING_TIME_OVERRIDES,
@@ -25,6 +29,8 @@ from custom_components.city_visitor_parking.const import (
 from custom_components.city_visitor_parking.models import PaidParkingStatus, ParkingArea
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from homeassistant.core import HomeAssistant
 
 
@@ -192,6 +198,125 @@ async def test_options_flow_keeps_the_default_area_when_areas_are_unknown(
     )
 
     assert result["data"][CONF_DEFAULT_PARKING_AREA] == "630"
+
+
+async def test_options_flow_hides_favorites_without_free_input(
+    hass: HomeAssistant,
+) -> None:
+    """A provider that only accepts listed parking areas has no favorites field."""
+    entry = _create_entry(options={CONF_FAVORITE_PARKING_AREAS: ["2222"]})
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    entry.runtime_data = _runtime("list", AsyncMock())
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert CONF_FAVORITE_PARKING_AREAS not in result["data_schema"].schema
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_AUTO_END: False,
+            "operating_times": {},
+            "free_parking_dates": {CONF_FREE_DATES: ""},
+        },
+    )
+
+    # The stored favorites survive a save without the field.
+    assert result["data"][CONF_FAVORITE_PARKING_AREAS] == ["2222"]
+
+
+async def test_options_flow_stores_checked_favorite_parking_areas(
+    hass: HomeAssistant,
+) -> None:
+    """Favorites are trimmed and deduplicated; only new, unlisted IDs are checked."""
+    entry = _create_entry(options={CONF_FAVORITE_PARKING_AREAS: ["1111"]})
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    get_reservation_target = AsyncMock()
+    entry.runtime_data = _runtime("free_input", get_reservation_target)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert CONF_FAVORITE_PARKING_AREAS in result["data_schema"].schema
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_AUTO_END: False,
+            CONF_FAVORITE_PARKING_AREAS: [" 2222 ", "2222", "1111", "10", ""],
+            "operating_times": {},
+            "free_parking_dates": {CONF_FREE_DATES: ""},
+        },
+    )
+
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_FAVORITE_PARKING_AREAS] == ["2222", "1111", "10"]
+    # 1111 is already stored and 10 is listed for the permit.
+    get_reservation_target.assert_awaited_once_with("2222")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_errors"),
+    [
+        (
+            ValidationError("unknown"),
+            {CONF_FAVORITE_PARKING_AREAS: "invalid_parking_area"},
+        ),
+        (ProviderError("status 500"), {"base": "cannot_connect"}),
+    ],
+)
+async def test_options_flow_rejects_a_favorite_the_provider_cannot_resolve(
+    hass: HomeAssistant, error: Exception, expected_errors: dict[str, str]
+) -> None:
+    """An unknown ID, or a failed check, keeps the form open and stores nothing."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    entry.runtime_data = _runtime("free_input", AsyncMock(side_effect=error))
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_AUTO_END: False,
+            CONF_FAVORITE_PARKING_AREAS: ["9999"],
+            "operating_times": {},
+            "free_parking_dates": {CONF_FREE_DATES: ""},
+        },
+    )
+
+    assert result["type"] == "form"
+    assert result["errors"] == expected_errors
+    assert entry.options == {}
+
+
+def _runtime(
+    reservation_target_selection: str, get_reservation_target: AsyncMock
+) -> SimpleNamespace:
+    """Return loaded runtime data whose permit lists parking area 10."""
+
+    async def _call_with_relogin(operation: Callable[[], Awaitable[object]]) -> object:
+        return await operation()
+
+    free = PaidParkingStatus(is_paid_now=False, next_change_time=None, windows_today=())
+    return SimpleNamespace(
+        provider=SimpleNamespace(
+            reservation_target_selection=reservation_target_selection,
+            get_reservation_target=get_reservation_target,
+        ),
+        coordinator=SimpleNamespace(
+            data=SimpleNamespace(
+                parking_areas=(
+                    ParkingArea(
+                        parking_area_id="10",
+                        name="10",
+                        paid_hours=(),
+                        paid_parking_status=free,
+                    ),
+                )
+            ),
+            async_call_with_relogin=_call_with_relogin,
+        ),
+    )
 
 
 def _create_entry(

@@ -35,3 +35,5 @@ class CityVisitorParkingRuntimeData:
     operating_time_overrides: OperatingTimeOverrides
     free_dates: str
     free_weekdays: list[str]
+    # Favorite parking area IDs the coordinator fetches, to detect option changes.
+    favorite_parking_areas: list[str]

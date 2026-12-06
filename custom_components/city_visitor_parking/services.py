@@ -46,6 +46,7 @@ from .models import Reservation
 from .payloads import (
     build_reservations_payload,
     build_status_payload,
+    local_iso,
     normalize_favorites,
     reservation_update_fields,
 )
@@ -710,8 +711,8 @@ def _reservation_response(reservation: Reservation) -> dict[str, JsonValueType]:
     """Return the service response for a started or changed reservation."""
     return {
         "reservation_id": reservation.reservation_id,
-        "start_time": reservation.start_time.isoformat(),
-        "end_time": reservation.end_time.isoformat(),
+        "start_time": local_iso(reservation.start_time) or "",
+        "end_time": local_iso(reservation.end_time) or "",
         "status": "active" if reservation.start_time <= dt_util.utcnow() else "planned",
     }
 

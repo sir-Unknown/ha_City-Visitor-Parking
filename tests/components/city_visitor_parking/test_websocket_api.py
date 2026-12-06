@@ -68,13 +68,6 @@ class _FakeConnection:
         self.results.append({"id": msg_id, "result": result})
 
 
-def _as_utc_iso(value: datetime | None) -> str | None:
-    """Return a UTC ISO8601 timestamp string for websocket assertions."""
-    if value is None:
-        return None
-    return dt_util.as_utc(value).isoformat()
-
-
 async def test_ws_list_favorites_success(hass: HomeAssistant) -> None:
     """Websocket should return favorites for a loaded entry."""
     entry = _create_entry()
@@ -200,8 +193,8 @@ async def test_ws_get_status_current_window(hass: HomeAssistant) -> None:
     response = _first_result(raw_connection)
     assert response["state"] == STATE_PAID
     assert response["window_kind"] == "current"
-    assert response["window_start"] == dt_util.as_utc(window.start).isoformat()
-    assert response["window_end"] == dt_util.as_utc(window.end).isoformat()
+    assert response["window_start"] == dt_util.as_local(window.start).isoformat()
+    assert response["window_end"] == dt_util.as_local(window.end).isoformat()
     assert response["balances"] == [
         {"amount": 90, "unit": "MINUTE", "kind": "time"},
         {"amount": 12.5, "unit": "EURO", "kind": "money"},
@@ -256,10 +249,8 @@ async def test_ws_get_status_next_window_override(hass: HomeAssistant) -> None:
     expected_end_local = datetime.combine(
         local_now.date(), time(12, 0), tzinfo=local_now.tzinfo
     )
-    expected_start = dt_util.as_utc(expected_start_local)
-    expected_end = dt_util.as_utc(expected_end_local)
-    assert response["window_start"] == expected_start.isoformat()
-    assert response["window_end"] == expected_end.isoformat()
+    assert response["window_start"] == expected_start_local.isoformat()
+    assert response["window_end"] == expected_end_local.isoformat()
 
 
 async def test_ws_get_status_failure_response(hass: HomeAssistant) -> None:
@@ -424,7 +415,9 @@ async def test_ws_get_parking_area_resolves_a_typed_id(hass: HomeAssistant) -> N
     response = _first_result(raw_connection)
     assert response["parking_area_id"] == "2222"
     assert response["state"] == STATE_PAID
-    assert response["window_end"] == (now + timedelta(hours=2)).isoformat()
+    assert (
+        response["window_end"] == dt_util.as_local(now + timedelta(hours=2)).isoformat()
+    )
 
 
 async def test_ws_get_parking_area_rejects_unknown_ids(hass: HomeAssistant) -> None:
@@ -450,11 +443,6 @@ async def test_ws_get_parking_area_rejects_unknown_ids(hass: HomeAssistant) -> N
         "invalid_parking_area",
     ]
     provider.get_reservation_target.assert_awaited_once()
-
-
-def test_ws_as_utc_iso_none() -> None:
-    """UTC formatting should return None for missing values."""
-    assert _as_utc_iso(None) is None
 
 
 def _first_result(connection: _FakeConnection) -> dict[str, object]:
@@ -511,4 +499,5 @@ def _runtime(
         operating_time_overrides={},
         free_dates="",
         free_weekdays=[],
+        favorite_parking_areas=[],
     )

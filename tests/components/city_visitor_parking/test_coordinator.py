@@ -21,6 +21,7 @@ import custom_components.city_visitor_parking.coordinator as coord_module
 from custom_components.city_visitor_parking.const import (
     CONF_AUTO_END,
     CONF_DEFAULT_PARKING_AREA,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_MUNICIPALITY,
     CONF_OPERATING_TIME_OVERRIDES,
     CONF_PROVIDER_ID,
@@ -193,6 +194,55 @@ async def test_permit_windows_follow_the_default_parking_area(
     ] == expected_order
     assert data.paid_hours == data.parking_areas[0].paid_hours
     assert data.paid_parking_status.is_paid_now is (expected_order[0] == "10")
+
+
+async def test_favorite_parking_areas_are_fetched_and_can_be_the_default(
+    hass: HomeAssistant,
+) -> None:
+    """Favorite IDs go to the library; a resolved favorite may be the default."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"permit_id": "permit", CONF_PROVIDER_ID: "p", CONF_MUNICIPALITY: "M"},
+        options={
+            CONF_FAVORITE_PARKING_AREAS: [" 2222 ", "2222", "", "10"],
+            CONF_DEFAULT_PARKING_AREA: "2222",
+        },
+    )
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    permit, targets = _parking_area_targets(now)
+    # The library appends resolved favorites after the provider's own targets.
+    favorite = {
+        "id": "2222",
+        "name": "2222",
+        "description": "Zone 7",
+        "paid_hours": targets[1]["paid_hours"],
+    }
+    provider.fetch_all.return_value = (permit, [], [], [*targets, favorite])
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    provider.fetch_all.assert_awaited_once_with(reservation_target_ids=["2222", "10"])
+    data = coordinator.data
+    assert [parking_area.parking_area_id for parking_area in data.parking_areas] == [
+        "2222",
+        "10",
+        "630",
+    ]
+    assert data.parking_areas[0].description == "Zone 7"
+    assert data.parking_areas[1].description is None
+    # The favorite is the default, so its windows drive the permit-level state.
+    assert data.paid_hours == data.parking_areas[0].paid_hours
+    assert data.paid_parking_status.is_paid_now is False
 
 
 @pytest.mark.parametrize(

@@ -6,8 +6,9 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, time
+from functools import partial
 from importlib import resources
-from typing import Final, cast
+from typing import TYPE_CHECKING, Final, cast
 
 import probatio as vol
 import yaml
@@ -19,11 +20,16 @@ from homeassistant.helpers import aiohttp_client, selector
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
-from pycityvisitorparking import AuthError, NetworkError
+from pycityvisitorparking import (
+    RESERVATION_TARGET_SELECTION_FREE_INPUT,
+    AuthError,
+    NetworkError,
+)
 from pycityvisitorparking.exceptions import (
     PyCityVisitorParkingError,
     RateLimitError,
     ServiceUnavailableError,
+    ValidationError,
 )
 
 from .client import async_create_client
@@ -33,6 +39,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_DEFAULT_PARKING_AREA,
     CONF_DEMO_MODE,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_FREE_DATES,
     CONF_FREE_WEEKDAYS,
     CONF_GUI_URL,
@@ -43,9 +50,18 @@ from .const import (
     DOMAIN,
     WEEKDAY_KEYS,
 )
-from .helpers import get_attr, normalize_override_windows, parse_comma_separated
+from .helpers import (
+    get_attr,
+    normalize_override_windows,
+    normalize_parking_area_ids,
+    parse_comma_separated,
+)
 from .models import ProviderConfig
 from .version import async_get_versions, build_log_block
+
+if TYPE_CHECKING:
+    from .models import ParkingArea
+    from .runtime_data import CityVisitorParkingRuntimeData
 
 SECTION_OPERATING_TIMES: Final[str] = "operating_times"
 SECTION_FREE_DATES: Final[str] = "free_parking_dates"
@@ -544,6 +560,11 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
             free_dates = _normalize_free_dates(cast("str", raw_free_dates), errors)
             if errors:
                 return self._show_form(user_input, errors)
+            favorite_parking_areas = await self._async_favorite_parking_areas(
+                user_input, errors
+            )
+            if errors:
+                return self._show_form(user_input, errors)
 
             options: dict[str, object] = {
                 CONF_AUTO_END: cast("bool", user_input[CONF_AUTO_END]),
@@ -551,6 +572,8 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                 CONF_FREE_WEEKDAYS: free_weekdays,
                 CONF_OPERATING_TIME_OVERRIDES: overrides,
             }
+            if favorite_parking_areas:
+                options[CONF_FAVORITE_PARKING_AREAS] = favorite_parking_areas
             # Keep the stored default parking area when the form could not offer the
             # field (entry not loaded, or the permit has one parking area right now).
             default_parking_area = user_input.get(
@@ -563,19 +586,90 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
 
         return self._show_form(user_input, errors)
 
+    def _loaded_runtime(self) -> CityVisitorParkingRuntimeData | None:
+        """Return the runtime data of the entry, or None while it is not loaded."""
+        if self._config_entry.state is not config_entries.ConfigEntryState.LOADED:
+            return None
+        return cast(
+            "CityVisitorParkingRuntimeData | None",
+            getattr(self._config_entry, "runtime_data", None),
+        )
+
+    def _favorite_parking_areas_runtime(self) -> CityVisitorParkingRuntimeData | None:
+        """Return the runtime data when favorite parking areas can be set, else None.
+
+        Only a provider that resolves parking area IDs it does not list can fetch the
+        paid hours of a favorite, and checking an ID needs the loaded entry.
+        """
+        runtime = self._loaded_runtime()
+        if (
+            getattr(
+                getattr(runtime, "provider", None), "reservation_target_selection", None
+            )
+            != RESERVATION_TARGET_SELECTION_FREE_INPUT
+        ):
+            return None
+        return runtime
+
+    async def _async_favorite_parking_areas(
+        self, user_input: Mapping[str, object], errors: dict[str, str]
+    ) -> list[str]:
+        """Return the favorite parking area IDs to store; check new ones first.
+
+        Without the field in the form the stored IDs are kept. An ID that is already
+        stored or listed for the permit needs no check; any other ID is resolved by the
+        provider, which rejects an unknown one.
+        """
+        stored = normalize_parking_area_ids(
+            self._config_entry.options.get(CONF_FAVORITE_PARKING_AREAS)
+        )
+        runtime = self._favorite_parking_areas_runtime()
+        if CONF_FAVORITE_PARKING_AREAS not in user_input or runtime is None:
+            return stored
+        favorite_parking_areas = normalize_parking_area_ids(
+            user_input[CONF_FAVORITE_PARKING_AREAS]
+        )
+        known = {
+            *stored,
+            *(parking_area_id for parking_area_id, _ in self._parking_area_choices()),
+        }
+        for parking_area_id in favorite_parking_areas:
+            if parking_area_id in known:
+                continue
+            try:
+                await runtime.coordinator.async_call_with_relogin(
+                    partial(runtime.provider.get_reservation_target, parking_area_id)
+                )
+            except ValidationError:
+                errors[CONF_FAVORITE_PARKING_AREAS] = "invalid_parking_area"
+                break
+            except PyCityVisitorParkingError as err:
+                _LOGGER.debug(
+                    "Checking a favorite parking area failed for %s: %s",
+                    self._config_entry.title,
+                    type(err).__name__,
+                )
+                errors["base"] = "cannot_connect"
+                break
+        return favorite_parking_areas
+
     def _parking_area_choices(self) -> list[tuple[str, str]]:
-        """Return ``(parking_area_id, name)`` per parking area, or [] when unknown.
+        """Return ``(parking_area_id, label)`` per parking area, or [] when unknown.
 
         Parking areas come from the running coordinator, so they are only available
-        while the entry is loaded and has fetched data at least once.
+        while the entry is loaded and has fetched data at least once. The label adds
+        the provider's description, such as the zone, to the name.
         """
-        if self._config_entry.state is not config_entries.ConfigEntryState.LOADED:
-            return []
-        runtime = getattr(self._config_entry, "runtime_data", None)
+        runtime = self._loaded_runtime()
         data = getattr(getattr(runtime, "coordinator", None), "data", None)
-        parking_areas = getattr(data, "parking_areas", ())
+        parking_areas: Sequence[ParkingArea] = getattr(data, "parking_areas", ())
         return [
-            (parking_area.parking_area_id, parking_area.name)
+            (
+                parking_area.parking_area_id,
+                f"{parking_area.name} ({parking_area.description})"
+                if parking_area.description
+                else parking_area.name,
+            )
             for parking_area in parking_areas
         ]
 
@@ -614,6 +708,20 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         schema: dict[object, object] = {
             vol.Required(CONF_AUTO_END, default=defaults[CONF_AUTO_END]): cv.boolean,
         }
+
+        if self._favorite_parking_areas_runtime() is not None:
+            # Parking areas the provider does not list, kept with their paid hours.
+            favorite_parking_areas: object = self._config_entry.options.get(
+                CONF_FAVORITE_PARKING_AREAS, []
+            )
+            if user_input is not None and CONF_FAVORITE_PARKING_AREAS in user_input:
+                favorite_parking_areas = user_input[CONF_FAVORITE_PARKING_AREAS]
+            schema[
+                vol.Optional(
+                    CONF_FAVORITE_PARKING_AREAS,
+                    default=normalize_parking_area_ids(favorite_parking_areas),
+                )
+            ] = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
 
         parking_areas = self._parking_area_choices()
         if len(parking_areas) > 1:

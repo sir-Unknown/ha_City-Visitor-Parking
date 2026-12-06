@@ -65,6 +65,8 @@ class ParkingArea:
     name: str
     paid_hours: tuple[TimeRange, ...]
     paid_parking_status: PaidParkingStatus
+    # Extra label from the provider, such as the zone the parking area belongs to.
+    description: str | None = None
 
 
 type BalanceKind = Literal["time", "money", "times"]

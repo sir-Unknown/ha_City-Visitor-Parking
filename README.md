@@ -43,6 +43,7 @@ With this integration, you can:
 - start, update, and stop a parking session
 - quickly select a saved license plate
 - choose the parking area for permits that cover several parking areas
+- keep favorite parking areas, with their paid parking hours, for municipalities where you enter a parking area yourself (**Settings** → **Devices & services** → **City Visitor Parking** → **Configure**)
 - instantly see whether parking is paid or free
 - automate visitor parking using Home Assistant automations and scripts
 

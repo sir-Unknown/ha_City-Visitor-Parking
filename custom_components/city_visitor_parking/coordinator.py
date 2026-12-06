@@ -39,6 +39,7 @@ from .const import (
     BALANCE_KIND_TIMES,
     CONF_AUTO_END,
     CONF_DEFAULT_PARKING_AREA,
+    CONF_FAVORITE_PARKING_AREAS,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     ERROR_CODE_PERMIT_NOT_FOUND,
@@ -49,7 +50,7 @@ from .const import (
     TRANSITION_BUFFER,
     TRANSITION_LOOKAHEAD,
 )
-from .helpers import get_attr
+from .helpers import get_attr, normalize_parking_area_ids
 from .models import (
     AutoEndState,
     Balance,
@@ -64,7 +65,7 @@ from .time_windows import windows_for_today
 from .version import async_get_versions, build_log_block
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping
+    from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
@@ -81,6 +82,7 @@ else:
 
         async def fetch_all(
             self,
+            reservation_target_ids: Sequence[str] = (),
         ) -> tuple[object, list[object], list[object], list[object]]:
             """Return permit, reservations, favorites, and reservation targets."""
             raise NotImplementedError
@@ -164,6 +166,12 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
     async def _async_update_data(self) -> CoordinatorData:
         """Fetch data from the API and normalize it."""
         ha_cvp_version, pycvp_version = await async_get_versions(self.hass)
+        options = self._options()
+        # The user's favorite parking areas are resolved by the library after the
+        # provider's own ones; IDs it cannot resolve are skipped, not an error.
+        favorite_parking_area_ids = normalize_parking_area_ids(
+            options.get(CONF_FAVORITE_PARKING_AREAS)
+        )
         try:
             _LOGGER.debug(
                 "Fetching permit, reservations, and favorites for %s (permit %s)",
@@ -179,13 +187,19 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 reservations,
                 favorites,
                 targets,
-            ) = await self.async_call_with_relogin(self._provider.fetch_all)
+            ) = await self.async_call_with_relogin(
+                lambda: self._provider.fetch_all(
+                    reservation_target_ids=favorite_parking_area_ids
+                )
+            )
             _LOGGER.debug(
-                "Provider %s fetch_all duration: %.3fs — reservations=%s favorites=%s",
+                "Provider %s fetch_all duration: %.3fs — reservations=%s favorites=%s "
+                "parking_areas=%s",
                 self._entry_title,
                 time.perf_counter() - started,
                 len(reservations or []),
                 len(favorites or []),
+                len(targets or []),
             )
             if self._unavailable_logged:
                 _LOGGER.info("Visitor parking data is available again")
@@ -262,7 +276,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         normalized_reservations = normalize_reservations(reservations)
         normalized_favorites = _normalize_favorites(favorites)
         now = dt_util.utcnow()
-        options = self._options()
         active_reservations = _active_reservations(normalized_reservations, now)
         parking_areas = _order_default_parking_area_first(
             _normalize_parking_areas(targets, options, now),
@@ -648,12 +661,14 @@ def normalize_parking_area(
     if parking_area_id is None:
         return None
     name = get_attr(target, "name")
+    description = get_attr(target, "description")
     paid_hours = _normalize_paid_hours(target)
     return ParkingArea(
         parking_area_id=str(parking_area_id),
         name=str(name) if name else str(parking_area_id),
         paid_hours=tuple(paid_hours),
         paid_parking_status=_compute_paid_parking_status(paid_hours, options, now),
+        description=str(description) if description else None,
     )
 
 
