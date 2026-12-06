@@ -227,7 +227,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
             return self.async_abort(reason="unknown")
 
         await self.async_set_unique_id(
-            _build_unique_id(
+            build_unique_id(
                 ProviderConfig(
                     provider_id=provider_id,
                     municipality_name=municipality,
@@ -356,7 +356,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         self._permit_options = {
             permit_id: label
             for permit_id, label in permits
-            if _build_unique_id(self._provider_config, permit_id) not in configured
+            if build_unique_id(self._provider_config, permit_id) not in configured
         }
         # Counts only: names and ids stay out of the log.
         _LOGGER.debug(
@@ -375,7 +375,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         if self._provider_config is None:
             return self.async_abort(reason="unknown")
 
-        unique_id = _build_unique_id(self._provider_config, permit_id)
+        unique_id = build_unique_id(self._provider_config, permit_id)
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
 
@@ -768,7 +768,7 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         )
 
 
-def _build_unique_id(provider: ProviderConfig, permit_id: str) -> str:
+def build_unique_id(provider: ProviderConfig, permit_id: str) -> str:
     """Build a stable unique id for config entries."""
     municipality_slug = slugify(provider.municipality_name)
     return f"{provider.provider_id}:{permit_id}:{municipality_slug}"

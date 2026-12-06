@@ -828,3 +828,121 @@ async def test_each_entry_gets_its_own_session_closed_on_unload(
     assert reloaded.closed
     assert not second.closed
     assert not aiohttp_client.async_get_clientsession(hass).closed
+
+
+def _login_code_entry() -> MockConfigEntry:
+    """Return an entry from a version that stored the login code as permit ID."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_PROVIDER_ID: "amsterdam",
+            CONF_MUNICIPALITY: "Amsterdam",
+            CONF_PERMIT_ID: "139681",
+            CONF_USERNAME: "139681",
+            CONF_PASSWORD: "pass",
+        },
+        unique_id="amsterdam:139681:amsterdam",
+        title="Amsterdam - 139681",
+    )
+
+
+async def _setup_with_permits(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    entry: MockConfigEntry,
+    permits: list[dict[str, str]],
+) -> AsyncMock:
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.SETUP_IN_PROGRESS)
+    provider = AsyncMock()
+    provider.list_permits.return_value = permits
+    provider.fetch_all.return_value = (
+        {"id": permits[0]["id"], "paid_hours": []},
+        [],
+        [],
+        [],
+    )
+    client = AsyncMock()
+    client.get_provider.return_value = provider
+    monkeypatch.setattr(
+        init_module, "async_create_client", AsyncMock(return_value=client)
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", AsyncMock(return_value=True)
+    )
+    await init_module.async_setup_entry(hass, entry)
+    return provider
+
+
+async def test_login_code_used_as_permit_id_is_replaced(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """The single permit's ID replaces the login code; history and settings stay."""
+    entry = _login_code_entry()
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    sensor = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "amsterdam:139681:amsterdam:remaining_time_balance",
+        config_entry=entry,
+        suggested_object_id="amsterdam_139681_remaining_time_balance",
+    )
+    # A user-chosen entity ID without the login code is left alone.
+    renamed_by_user = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "amsterdam:139681:amsterdam:paid_parking",
+        config_entry=entry,
+        suggested_object_id="visitor_paid_parking",
+    )
+
+    await _setup_with_permits(hass, monkeypatch, entry, [{"id": "4242"}])
+
+    assert entry.data[CONF_PERMIT_ID] == "4242"
+    assert entry.unique_id == "amsterdam:4242:amsterdam"
+    assert entry.title == "Amsterdam - 4242"
+    moved = registry.async_get(sensor.entity_id.replace("139681", "4242"))
+    assert moved is not None
+    assert moved.id == sensor.id
+    assert moved.unique_id == "amsterdam:4242:amsterdam:remaining_time_balance"
+    kept = registry.async_get(renamed_by_user.entity_id)
+    assert kept is not None
+    assert kept.unique_id == "amsterdam:4242:amsterdam:paid_parking"
+    assert not any(
+        "139681" in item.entity_id or "139681" in item.unique_id
+        for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, init_module.permit_id_replaced_issue_id(entry.entry_id)
+    )
+    assert issue is not None
+    assert issue.translation_placeholders == {"name": "Amsterdam - 4242", "count": "1"}
+
+
+async def test_login_code_kept_when_the_permit_is_ambiguous(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """With several permits the right one is unknown, so nothing changes."""
+    entry = _login_code_entry()
+
+    await _setup_with_permits(
+        hass, monkeypatch, entry, [{"id": "4242"}, {"id": "5353"}]
+    )
+
+    assert entry.data[CONF_PERMIT_ID] == "139681"
+    assert entry.unique_id == "amsterdam:139681:amsterdam"
+    assert not ir.async_get(hass).async_get_issue(
+        DOMAIN, init_module.permit_id_replaced_issue_id(entry.entry_id)
+    )
+
+
+async def test_regular_permit_id_is_not_checked(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """Entries whose permit ID is not the login code need no extra request."""
+    provider = await _setup_with_permits(
+        hass, monkeypatch, _create_entry(), [{"id": "permit"}]
+    )
+
+    provider.list_permits.assert_not_awaited()
