@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -43,15 +43,21 @@ if TYPE_CHECKING:
 else:
     CityVisitorParkingCoordinator = object
 
+# Shaped like a login code, which older entries stored as permit ID.
+_PERMIT_ID = "Z8K4M2Q7"
+
 
 async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
-    """Diagnostics should redact credentials and summarize runtime data."""
+    """Diagnostics should redact credentials and summarize runtime data.
+
+    Older entries stored the login code as permit ID, so it never appears.
+    """
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
             CONF_PROVIDER_ID: "dvsportal",
             "municipality_name": "City",
-            "permit_id": "permit",
+            "permit_id": _PERMIT_ID,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "pass",
         },
@@ -70,7 +76,7 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
         windows_today=(),
     )
     data = CoordinatorData(
-        permit_id="permit",
+        permit_id=_PERMIT_ID,
         balances=(
             Balance(kind="time", amount=30, unit=None),
             Balance(kind="money", amount=4.5, unit="EURO"),
@@ -102,9 +108,15 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
     coordinator_typed: CityVisitorParkingCoordinator = cast(
         "CityVisitorParkingCoordinator", coordinator
     )
+    provider_diagnostics = {
+        "provider_id": "dvsportal",
+        "responses": [{"method": "GET", "path": "/api/{id}", "status": 200}],
+    }
+    provider = MagicMock()
+    provider.diagnostics.return_value = provider_diagnostics
     entry.runtime_data = CityVisitorParkingRuntimeData(
         client=AsyncMock(),
-        provider=AsyncMock(),
+        provider=provider,
         provider_config=ProviderConfig(
             provider_id="dvsportal",
             municipality_name="City",
@@ -112,11 +124,12 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
             api_url=None,
         ),
         coordinator=coordinator_typed,
-        permit_id="permit",
+        permit_id=_PERMIT_ID,
         auto_end_state=AutoEndState(),
         operating_time_overrides={},
         free_dates="",
         free_weekdays=[],
+        favorite_parking_areas=[],
     )
 
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
@@ -125,7 +138,9 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
     runtime = cast("dict[str, object]", diagnostics["runtime"])
     assert entry_data[CONF_USERNAME] == REDACTED
     assert entry_data[CONF_PASSWORD] == REDACTED
-    assert runtime["permit_id"] == "permit"
+    assert entry_data["permit_id"] == REDACTED
+    assert runtime["permit_id"] == REDACTED
+    assert _PERMIT_ID not in repr(diagnostics)
     assert runtime["permit_matches_entry"] is False
     assert runtime["paid_hours_blocks"] == 1
     assert runtime["last_update_success_time"] == "2025-01-01T09:00:00+00:00"
@@ -135,3 +150,4 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
         {"kind": "time", "unit": None},
         {"kind": "money", "unit": "EURO"},
     ]
+    assert diagnostics["provider"] == provider_diagnostics

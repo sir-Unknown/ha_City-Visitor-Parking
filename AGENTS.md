@@ -434,9 +434,9 @@ Translate:
 - Include helpful non-PII troubleshooting data such as:
   - `provider_id`
   - municipality
-  - `permit_id`
   - polling interval
   - last update status
+- Redact `permit_id`: some providers use the login code as permit id, and older entries may still store it. Whether the provider's permit matches the entry (`permit_matches_entry`) is enough to troubleshoot.
 
 ## 18) Testing policy
 

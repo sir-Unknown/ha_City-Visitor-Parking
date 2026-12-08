@@ -670,6 +670,7 @@ var getHassLanguage = (hass) => {
 // src/helpers.ts
 var DOMAIN = "city_visitor_parking";
 var WS_GET_STATUS = "city_visitor_parking/status";
+var WS_GET_PARKING_AREA = "city_visitor_parking/parking_area";
 var WS_LIST_RESERVATIONS = "city_visitor_parking/reservations";
 var RESERVATION_STARTED_EVENT = "city-visitor-parking-reservation-started";
 var RESERVATION_ENDED_EVENT = "city-visitor-parking-reservation-ended";
@@ -758,9 +759,16 @@ var normalizeParkingAreas = (payload) => Array.isArray(payload?.parking_areas) ?
 ) : [];
 var applyParkingAreaToStatus = (status, parkingArea) => parkingArea && status.state !== null ? { ...status, ...normalizeParkingAreaPaidWindow(parkingArea) } : status;
 var MIN_SELECTABLE_PARKING_AREAS = 2;
+var parkingAreaFreeInput = (payload) => payload?.parking_area_free_input === true && normalizeParkingAreas(payload).length > 0;
+var offersParkingAreaChoice = (parkingAreas, freeInput) => parkingAreas.length >= MIN_SELECTABLE_PARKING_AREAS || freeInput && parkingAreas.length > 0;
 var resolveCardParkingArea = (parkingAreas, pickedParkingAreaId) => (pickedParkingAreaId ? parkingAreas.find(
   (parkingArea) => parkingArea.parking_area_id === pickedParkingAreaId
 ) : void 0) ?? parkingAreas[0] ?? null;
+var resolveCardParkingAreaId = (parkingAreas, pickedParkingAreaId, freeInput) => {
+  const picked = nonEmptyString(pickedParkingAreaId?.trim());
+  if (picked && freeInput && parkingAreas.length > 0) return picked;
+  return resolveCardParkingArea(parkingAreas, picked)?.parking_area_id ?? null;
+};
 var fetchReservations = async (hass, device, fresh) => {
   if (!fresh && device.config_entry_id) {
     return hass.callWS({
@@ -777,18 +785,26 @@ var fetchReservations = async (hass, device, fresh) => {
   });
   return "response" in result ? result.response : result;
 };
-var fetchPermitParkingAreas = async (hass, entryId) => {
+var fetchPermitParkingAreaChoice = async (hass, entryId) => {
   try {
-    return normalizeParkingAreas(
-      await hass.callWS({
-        type: WS_GET_STATUS,
-        config_entry_id: entryId
-      })
+    const payload = await hass.callWS({
+      type: WS_GET_STATUS,
+      config_entry_id: entryId
+    });
+    return offersParkingAreaChoice(
+      normalizeParkingAreas(payload),
+      parkingAreaFreeInput(payload)
     );
   } catch {
-    return [];
+    return false;
   }
 };
+var fetchParkingAreaStatus = (hass, entryId, parkingAreaId) => hass.callWS({
+  type: WS_GET_PARKING_AREA,
+  config_entry_id: entryId,
+  parking_area_id: parkingAreaId
+});
+var isInvalidParkingAreaError = (err) => typeof err === "object" && err !== null && "code" in err && err.code === "invalid_parking_area";
 var formatReservationParkingArea = (reservation) => nonEmptyString(reservation.parking_area_name) ?? nonEmptyString(reservation.parking_area_id);
 var isPermitEntryDisabled = (entry) => Boolean(entry.disabled_by) || entry.state != null && entry.state !== "loaded" && entry.state !== "setup_in_progress";
 var buildPermitOptions = (entries) => entries.map((entry) => ({
@@ -1076,7 +1092,7 @@ var renderParkingAreaSelect = (params) => {
           .label=${params.label}
           .value=${params.parkingAreas.find(
       (parkingArea) => parkingArea.parking_area_id === params.value
-    )?.name ?? ""}
+    )?.name ?? params.value}
           ?disabled=${true}
         ></ha-input>
       </div>
@@ -1093,7 +1109,8 @@ var renderParkingAreaSelect = (params) => {
         value: parkingArea.parking_area_id,
         label: parkingArea.name || parkingArea.parking_area_id
       })),
-      mode: "dropdown"
+      mode: "dropdown",
+      custom_value: params.customValue === true
     }
   }}
         .label=${params.label}
@@ -1102,6 +1119,7 @@ var renderParkingAreaSelect = (params) => {
         ?disabled=${params.disabled}
         @value-changed=${params.onSelected}
       ></ha-selector>
+      ${params.error ? b2`<ha-alert alert-type="warning">${params.error}</ha-alert>` : A}
     </div>
   `;
 };
@@ -1449,8 +1467,8 @@ var buildCardEditorSchema = (cardTypeOptions, balanceKindOptions, displayOptions
 var CityVisitorParkingCardEditor = class extends BaseCardEditor {
   constructor() {
     super(...arguments);
-    // Parking areas per permit from the status websocket; empty when a fetch failed.
-    this._parkingAreasByEntryId = /* @__PURE__ */ new Map();
+    // Whether each permit offers a parking area choice; false when a fetch failed.
+    this._parkingAreaChoiceByEntryId = /* @__PURE__ */ new Map();
     this._parkingAreasLoading = /* @__PURE__ */ new Set();
     // Enabled permits, loaded only while no permit is configured.
     this._permitIds = null;
@@ -1510,7 +1528,7 @@ var CityVisitorParkingCardEditor = class extends BaseCardEditor {
     const entryId = this._config?.config_entry_id;
     const permitIds = entryId ? [entryId] : this._permitIds ?? [];
     return permitIds.some(
-      (id) => (this._parkingAreasByEntryId.get(id)?.length ?? 0) >= MIN_SELECTABLE_PARKING_AREAS
+      (id) => this._parkingAreaChoiceByEntryId.get(id) === true
     );
   }
   /**
@@ -1539,12 +1557,12 @@ var CityVisitorParkingCardEditor = class extends BaseCardEditor {
     });
   }
   _loadParkingAreas(hass, entryId) {
-    if (this._parkingAreasByEntryId.has(entryId) || this._parkingAreasLoading.has(entryId)) {
+    if (this._parkingAreaChoiceByEntryId.has(entryId) || this._parkingAreasLoading.has(entryId)) {
       return;
     }
     this._parkingAreasLoading.add(entryId);
-    void fetchPermitParkingAreas(hass, entryId).then((parkingAreas) => {
-      this._parkingAreasByEntryId.set(entryId, parkingAreas);
+    void fetchPermitParkingAreaChoice(hass, entryId).then((hasChoice) => {
+      this._parkingAreaChoiceByEntryId.set(entryId, hasChoice);
       this._parkingAreasLoading.delete(entryId);
       this.requestUpdate();
     });
@@ -1580,6 +1598,7 @@ var getCardConfigForm = createConfigFormGetter(
 // src/card-parking.ts
 var CARD_TYPE = "city-visitor-parking-card";
 var WS_LIST_FAVORITES = "city_visitor_parking/favorites";
+var PARKING_AREA_FAILED_KEY = "message.parking_area_failed";
 var STATUS_THROTTLE_MS = 6e4;
 var STATUS_REFRESH_MS = 3e5;
 var INPUT_VALUE_IDS = /* @__PURE__ */ new Set([
@@ -1628,7 +1647,19 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
     // Parking areas of the last successful status response; kept on fetch failure so a
     // chosen parking area is not silently replaced by the provider default.
     this._parkingAreasByEntryId = /* @__PURE__ */ new Map();
+    // Whether a permit accepts a typed parking area ID outside its list.
+    this._parkingAreaFreeInputByEntryId = /* @__PURE__ */ new Map();
     this._selectedParkingAreaIdByEntryId = /* @__PURE__ */ new Map();
+    // Status of a typed free input parking area, fetched with its own paid hours.
+    this._typedParkingAreaByEntryId = /* @__PURE__ */ new Map();
+    // Translation key of why a typed parking area could not be loaded.
+    this._parkingAreaErrorByEntryId = /* @__PURE__ */ new Map();
+    // Typed parking area ID whose times are loading, per entry; the start button
+    // waits for it.
+    this._typedParkingAreaLookupByEntryId = /* @__PURE__ */ new Map();
+    // Whether the user changed the start or end time since picking a typed parking
+    // area; its loaded status then only fills empty times instead of replacing them.
+    this._timesEditedSinceParkingAreaPick = false;
     this._pendingPermitDefaultsEntryId = null;
     this._pendingPermitDefaultsForce = false;
     this._statusRefreshHandle = null;
@@ -1899,6 +1930,10 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
           entryId,
           normalizeParkingAreas(payload)
         );
+        this._parkingAreaFreeInputByEntryId.set(
+          entryId,
+          parkingAreaFreeInput(payload)
+        );
       } catch {
         status = EMPTY_PAID_PARKING_STATUS;
       }
@@ -1909,6 +1944,12 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
           this._getEffectivePaidParkingStatus(entryId)
         );
         this._applyPendingPermitDefaults(entryId);
+        const picked = this._pickedParkingAreaId(entryId);
+        const typed = this._typedParkingAreaByEntryId.get(entryId);
+        const retryFailed = this._parkingAreaErrorByEntryId.get(entryId) === PARKING_AREA_FAILED_KEY;
+        if (picked && (typed?.parking_area_id === picked || retryFailed)) {
+          void this._loadTypedParkingArea(entryId, picked, retryFailed);
+        }
       }
       this._paidParkingStatusTsByEntryId.set(entryId, Date.now());
       this._paidParkingStatusInFlightByEntryId.delete(entryId);
@@ -1976,9 +2017,13 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
       activeEntryId && this._permitOptions.find((o5) => o5.id === activeEntryId)?.disabled
     );
     const parkingAreas = activeEntryId ? this._parkingAreasByEntryId.get(activeEntryId) ?? [] : [];
-    const selectedParkingArea = activeEntryId ? this._resolveParkingArea(activeEntryId) : null;
-    const showParkingAreaField = this._config.show_parking_area !== false && (parkingAreas.length >= MIN_SELECTABLE_PARKING_AREAS || controlsDisabled && !activeEntryId && this._permitOptions.some(
-      (option) => (this._parkingAreasByEntryId.get(option.id)?.length ?? 0) >= MIN_SELECTABLE_PARKING_AREAS
+    const selectedParkingAreaId = activeEntryId ? this._resolveParkingAreaId(activeEntryId) : null;
+    const parkingAreaFreeInput2 = activeEntryId ? this._parkingAreaFreeInputByEntryId.get(activeEntryId) === true : false;
+    const showParkingAreaField = this._config.show_parking_area !== false && (offersParkingAreaChoice(parkingAreas, parkingAreaFreeInput2) || controlsDisabled && !activeEntryId && this._permitOptions.some(
+      (option) => offersParkingAreaChoice(
+        this._parkingAreasByEntryId.get(option.id) ?? [],
+        this._parkingAreaFreeInputByEntryId.get(option.id) === true
+      )
     ));
     const { showAddFavorite, showRemoveFavorite, removeFavorite } = this._getFavoriteActionState();
     const favoriteRemoveDisabled = controlsDisabled || this._favoriteRemoveInFlight;
@@ -1995,7 +2040,7 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
         (r4) => r4.start < resolvedEnd && r4.end > resolvedStart
       );
     })();
-    const startDisabled = controlsDisabled || !hasDevice || !hasTarget || !hasLicense || plateAlreadyActive || this._startInFlight;
+    const startDisabled = controlsDisabled || !hasDevice || !hasTarget || !hasLicense || plateAlreadyActive || this._startInFlight || this._typedParkingAreaPending(activeEntryId);
     const todayStart = /* @__PURE__ */ new Date();
     todayStart.setHours(0, 0, 0, 0);
     const minDateTime = formatDateTimeLocal(todayStart);
@@ -2019,9 +2064,11 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
       hass: this._hass,
       label: localizeFn("field.parking_area"),
       parkingAreas,
-      value: selectedParkingArea?.parking_area_id ?? "",
+      value: selectedParkingAreaId ?? "",
       disabled: controlsDisabled || selectedPermitDisabled,
       preview: controlsDisabled,
+      customValue: parkingAreaFreeInput2,
+      error: activeEntryId ? this._parkingAreaError(activeEntryId) : null,
       onSelected: this._onParkingAreaSelectChange
     }) : A}
           ${renderFavoriteSelect({
@@ -2163,6 +2210,9 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
       this._scheduleFavoriteActionsUpdate();
       return;
     }
+    if (field?.id === "startDateTime" || field?.id === "endDateTime") {
+      this._timesEditedSinceParkingAreaPick = true;
+    }
     if (field?.id === "startDateTime") {
       this._syncEndDateWithStart();
     }
@@ -2172,6 +2222,9 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
     if (!target) return;
     const field = this._getValueFromEvent(event, CHANGE_VALUE_IDS);
     if (field) this._setInputValue(field.id, field.value);
+    if (field?.id === "startDateTime" || field?.id === "endDateTime") {
+      this._timesEditedSinceParkingAreaPick = true;
+    }
     if (field?.id === "startDateTime") {
       this._syncEndDateWithStart();
     }
@@ -2185,27 +2238,116 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
     if (this._isInEditor()) return;
     const entryId = this._getActiveEntryId();
     const target = event.currentTarget;
-    const parkingAreaId = extractEventValue(event, target);
+    const parkingAreaId = extractEventValue(event, target).trim();
     if (!entryId || !parkingAreaId) return;
     const parkingAreas = this._parkingAreasByEntryId.get(entryId) ?? [];
-    if (!parkingAreas.some(
+    if (this._parkingAreaFreeInputByEntryId.get(entryId) !== true && !parkingAreas.some(
       (parkingArea) => parkingArea.parking_area_id === parkingAreaId
     ))
       return;
-    if (this._resolveParkingArea(entryId)?.parking_area_id === parkingAreaId)
+    if (this._resolveParkingAreaId(entryId) === parkingAreaId && !this._parkingAreaErrorByEntryId.has(entryId))
       return;
+    const previousParkingArea = this._resolveParkingArea(entryId);
     this._selectedParkingAreaIdByEntryId.set(entryId, parkingAreaId);
-    applyPaidParkingStatus(this, this._getEffectivePaidParkingStatus(entryId));
-    this._applyStatusDefaultsToForm(true);
+    this._parkingAreaErrorByEntryId.delete(entryId);
+    this._timesEditedSinceParkingAreaPick = false;
+    if (this._resolveParkingArea(entryId) !== previousParkingArea) {
+      applyPaidParkingStatus(
+        this,
+        this._getEffectivePaidParkingStatus(entryId)
+      );
+      this._applyStatusDefaultsToForm(true);
+    }
+    if (!parkingAreas.some(
+      (parkingArea) => parkingArea.parking_area_id === parkingAreaId
+    )) {
+      void this._loadTypedParkingArea(entryId, parkingAreaId, true);
+    }
     this._requestRender();
   }
-  /** Parking area the card uses for an entry: the user's pick or the default. */
+  /**
+   * Loads the status of a typed parking area. A response for an ID the user no
+   * longer picked is dropped; an ID the provider rejects shows a warning below the
+   * parking area field.
+   */
+  async _loadTypedParkingArea(entryId, parkingAreaId, applyDefaults) {
+    if (!this._hass) return;
+    if (applyDefaults) {
+      this._typedParkingAreaLookupByEntryId.set(entryId, parkingAreaId);
+      this._requestRender();
+    }
+    let parkingArea;
+    try {
+      parkingArea = await fetchParkingAreaStatus(
+        this._hass,
+        entryId,
+        parkingAreaId
+      );
+    } catch (err) {
+      this._endTypedParkingAreaLookup(entryId, parkingAreaId);
+      if (this._pickedParkingAreaId(entryId) !== parkingAreaId) return;
+      this._typedParkingAreaByEntryId.delete(entryId);
+      this._parkingAreaErrorByEntryId.set(
+        entryId,
+        isInvalidParkingAreaError(err) ? "message.invalid_parking_area" : PARKING_AREA_FAILED_KEY
+      );
+      this._requestRender();
+      return;
+    }
+    this._endTypedParkingAreaLookup(entryId, parkingAreaId);
+    if (this._pickedParkingAreaId(entryId) !== parkingAreaId) return;
+    this._typedParkingAreaByEntryId.set(entryId, parkingArea);
+    this._parkingAreaErrorByEntryId.delete(entryId);
+    if (entryId === this._getActiveEntryId()) {
+      applyPaidParkingStatus(
+        this,
+        this._getEffectivePaidParkingStatus(entryId)
+      );
+      if (applyDefaults)
+        this._applyStatusDefaultsToForm(!this._timesEditedSinceParkingAreaPick);
+    }
+    this._requestRender();
+  }
+  /** Ends a pending lookup unless a newer one for another ID replaced it. */
+  _endTypedParkingAreaLookup(entryId, parkingAreaId) {
+    if (this._typedParkingAreaLookupByEntryId.get(entryId) === parkingAreaId) {
+      this._typedParkingAreaLookupByEntryId.delete(entryId);
+    }
+  }
+  /** Whether the picked typed parking area's times are still loading. */
+  _typedParkingAreaPending(entryId) {
+    if (!entryId) return false;
+    const pending = this._typedParkingAreaLookupByEntryId.get(entryId);
+    return pending !== void 0 && pending === this._pickedParkingAreaId(entryId);
+  }
+  /** Localized warning for a typed parking area that could not be loaded, if any. */
+  _parkingAreaError(entryId) {
+    const key = this._parkingAreaErrorByEntryId.get(entryId);
+    return key ? this._localize(key) : null;
+  }
+  /**
+   * Parking area the card uses for an entry's status: the user's pick (listed, or a
+   * typed ID once its status is loaded) or the default.
+   */
   _resolveParkingArea(entryId) {
+    const parkingAreas = this._parkingAreasByEntryId.get(entryId) ?? [];
+    const picked = this._pickedParkingAreaId(entryId);
+    const typed = this._typedParkingAreaByEntryId.get(entryId);
     return resolveCardParkingArea(
-      this._parkingAreasByEntryId.get(entryId) ?? [],
-      // With the field hidden there is nothing to pick: the default applies.
-      this._config?.show_parking_area !== false ? this._selectedParkingAreaIdByEntryId.get(entryId) : null
+      typed && typed.parking_area_id === picked ? [...parkingAreas, typed] : parkingAreas,
+      picked
     );
+  }
+  /** Parking area ID the card books in for an entry, including a typed free input ID. */
+  _resolveParkingAreaId(entryId) {
+    return resolveCardParkingAreaId(
+      this._parkingAreasByEntryId.get(entryId) ?? [],
+      this._pickedParkingAreaId(entryId),
+      this._parkingAreaFreeInputByEntryId.get(entryId) === true
+    );
+  }
+  _pickedParkingAreaId(entryId) {
+    return this._config?.show_parking_area !== false ? this._selectedParkingAreaIdByEntryId.get(entryId) ?? null : null;
   }
   /** Parking area status of an entry with the selected parking area's state and window applied. */
   _getEffectivePaidParkingStatus(entryId) {
@@ -2454,6 +2596,7 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
       return;
     }
     if (this._startInFlight) return;
+    if (this._typedParkingAreaPending(this._getActiveEntryId())) return;
     this._startInFlight = true;
     this._requestRender();
     const license = this._getInputValue("licensePlate").trim();
@@ -2470,7 +2613,7 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
     let confirmed;
     try {
       const activeEntryId2 = this._getActiveEntryId();
-      const parkingArea = activeEntryId2 ? this._resolveParkingArea(activeEntryId2) : null;
+      const parkingAreaId = activeEntryId2 ? this._resolveParkingAreaId(activeEntryId2) : null;
       const result = await this._hass.callService(
         DOMAIN,
         "start_reservation",
@@ -2480,7 +2623,7 @@ var CityVisitorParkingNewReservationCard = class extends BaseLocalizedCard {
           end_time: end.toISOString(),
           license_plate: license,
           // Permits without parking areas send no parking_area_id at all.
-          ...parkingArea ? { parking_area_id: parkingArea.parking_area_id } : {}
+          ...parkingAreaId ? { parking_area_id: parkingAreaId } : {}
         },
         void 0,
         true,

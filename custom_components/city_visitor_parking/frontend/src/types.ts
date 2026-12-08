@@ -141,6 +141,11 @@ export type BalancePayload = {
   /** Library balance unit (`MINUTE`, `EURO`, `TIMES`), or `null` for a time balance without unit. */
   unit: string | null;
   kind: BalanceKind;
+  /**
+   * When the balance lapses, as ISO 8601 local time with offset; `null` or absent
+   * when unknown (older integration versions do not send it).
+   */
+  expires_at?: string | null;
 };
 
 /** Normalized parking area status state consumed by the reservation card UI. */
@@ -224,6 +229,12 @@ export type PaidParkingStatusResponse = {
    * the provider or permit exposes no parking areas.
    */
   parking_areas: ParkingAreaStatus[];
+
+  /**
+   * Whether a parking area ID outside `parking_areas` may be entered, such as a
+   * number read from a parking machine. Only `true` while `parking_areas` is not empty.
+   */
+  parking_area_free_input: boolean;
 };
 
 /** HTMLElement variant used for simple input-like value access. */

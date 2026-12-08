@@ -20,7 +20,7 @@ from .const import (
     STATE_PAID,
 )
 from .entity import CityVisitorParkingEntity
-from .payloads import reservation_parking_area_payload, utc_iso
+from .payloads import local_iso, reservation_parking_area_payload, timerange_payload
 from .time_windows import (
     current_or_next_window,
     current_or_next_window_with_overrides,
@@ -192,8 +192,8 @@ class ActiveReservationsSensor(CityVisitorParkingEntity):
             "reservations": [
                 {
                     "reservation_id": reservation.reservation_id,
-                    "start_time": utc_iso(reservation.start_time),
-                    "end_time": utc_iso(reservation.end_time),
+                    "start_time": local_iso(reservation.start_time),
+                    "end_time": local_iso(reservation.end_time),
                     **reservation_parking_area_payload(
                         reservation, data.parking_areas, self._entry.options, now
                     ),
@@ -249,10 +249,12 @@ class _BalanceSensor(CityVisitorParkingEntity):
         attributes.update(
             {
                 "active_reservations": active_count,
-                "next_end_time": _as_utc_iso(next_end_time) if next_end_time else None,
+                "next_end_time": local_iso(next_end_time),
                 "has_active_reservation": active_count > 0,
                 # The amount in the balance's own unit: minutes, euros or uses.
                 "remaining_balance": balance.amount,
+                # When the balance lapses; None when the provider reports none.
+                "expires_at": local_iso(balance.expires_at),
             }
         )
         self._attr_native_value = self._native_balance_value(balance.amount)
@@ -355,15 +357,15 @@ class PaidParkingSensor(_PaidParkingWindowSensor):
             {
                 "is_paid_now": availability.is_paid_now,
                 "Today provider": [
-                    _timerange_to_dict(window) for window in provider_windows
+                    timerange_payload(window) for window in provider_windows
                 ],
                 "Today user entered": [
-                    _timerange_to_dict(window) for window in availability.windows_today
+                    timerange_payload(window) for window in availability.windows_today
                 ],
-                "Next provider": _timerange_to_dict(provider_next_window)
+                "Next provider": timerange_payload(provider_next_window)
                 if provider_next_window
                 else None,
-                "Next user entered": _timerange_to_dict(next_window)
+                "Next user entered": timerange_payload(next_window)
                 if next_window
                 else None,
             }
@@ -565,18 +567,3 @@ def _next_end_time(data: CoordinatorData) -> datetime | None:
         return None
 
     return min(reservation.end_time for reservation in data.active_reservations)
-
-
-def _timerange_to_dict(window: TimeRange) -> dict[str, str]:
-    """Convert a TimeRange to a dict with UTC ISO8601 strings."""
-    return {
-        "start": _as_utc_iso(window.start),
-        "end": _as_utc_iso(window.end),
-    }
-
-
-def _as_utc_iso(value: datetime | None) -> str:
-    """Return a UTC ISO8601 timestamp string."""
-    if value is None:
-        return ""
-    return dt_util.as_utc(value).isoformat()

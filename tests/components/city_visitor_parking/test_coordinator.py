@@ -21,6 +21,7 @@ import custom_components.city_visitor_parking.coordinator as coord_module
 from custom_components.city_visitor_parking.const import (
     CONF_AUTO_END,
     CONF_DEFAULT_PARKING_AREA,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_MUNICIPALITY,
     CONF_OPERATING_TIME_OVERRIDES,
     CONF_PROVIDER_ID,
@@ -195,6 +196,91 @@ async def test_permit_windows_follow_the_default_parking_area(
     assert data.paid_parking_status.is_paid_now is (expected_order[0] == "10")
 
 
+async def test_favorite_parking_areas_are_fetched_and_can_be_the_default(
+    hass: HomeAssistant,
+) -> None:
+    """Favorite IDs go to the library; a resolved favorite may be the default."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"permit_id": "permit", CONF_PROVIDER_ID: "p", CONF_MUNICIPALITY: "M"},
+        options={
+            CONF_FAVORITE_PARKING_AREAS: [" 2222 ", "2222", "", "10"],
+            CONF_DEFAULT_PARKING_AREA: "2222",
+        },
+    )
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    permit, targets = _parking_area_targets(now)
+    # The library appends resolved favorites after the provider's own targets.
+    favorite = {
+        "id": "2222",
+        "name": "2222",
+        "description": "Zone 7",
+        "paid_hours": targets[1]["paid_hours"],
+    }
+    provider.fetch_all.return_value = (permit, [], [], [*targets, favorite])
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    provider.fetch_all.assert_awaited_once_with(reservation_target_ids=["2222", "10"])
+    data = coordinator.data
+    assert [parking_area.parking_area_id for parking_area in data.parking_areas] == [
+        "2222",
+        "10",
+        "630",
+    ]
+    assert data.parking_areas[0].description == "Zone 7"
+    assert data.parking_areas[1].description is None
+    # The favorite is the default, so its windows drive the permit-level state.
+    assert data.paid_hours == data.parking_areas[0].paid_hours
+    assert data.paid_parking_status.is_paid_now is False
+
+
+@pytest.mark.parametrize(
+    ("selection", "with_targets", "expected"),
+    [
+        ("free_input", True, True),
+        ("free_input", False, False),
+        ("list", True, False),
+    ],
+)
+async def test_free_input_needs_the_capability_and_listed_parking_areas(
+    hass: HomeAssistant, selection: str, *, with_targets: bool, expected: bool
+) -> None:
+    """Unlisted parking area IDs are allowed only for free input with targets."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"permit_id": "permit", CONF_PROVIDER_ID: "p", CONF_MUNICIPALITY: "M"},
+    )
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    provider.reservation_target_selection = selection
+    permit, targets = _parking_area_targets(now)
+    provider.fetch_all.return_value = (permit, [], [], targets if with_targets else [])
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    assert coordinator.data.parking_area_free_input is expected
+
+
 async def test_auto_end_judges_each_reservation_by_its_own_parking_area(
     hass: HomeAssistant,
 ) -> None:
@@ -218,6 +304,51 @@ async def test_auto_end_judges_each_reservation_by_its_own_parking_area(
         [reservation("in-10", "10"), reservation("in-630", "630")],
         [],
         targets,
+    )
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    ended = [call.args[0] for call in provider.end_reservation.await_args_list]
+    assert ended == ["in-630"]
+
+
+async def test_auto_end_leaves_a_reservation_in_an_unlisted_parking_area(
+    hass: HomeAssistant,
+) -> None:
+    """A typed free input parking area has unknown paid hours: it is not ended.
+
+    The default parking area is free now; judging the unlisted one by it would end
+    a reservation that may still be paid.
+    """
+    entry = _create_entry(auto_end=True)
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+
+    def reservation(reservation_id: str, parking_area_id: str) -> dict[str, str]:
+        return {
+            "id": reservation_id,
+            "start_time": (now - timedelta(hours=1)).isoformat(),
+            "end_time": (now + timedelta(hours=1)).isoformat(),
+            "reservation_target_id": parking_area_id,
+        }
+
+    provider = AsyncMock()
+    provider.reservation_target_selection = "free_input"
+    permit, targets = _parking_area_targets(now)
+    # Only parking area 630 is listed, and it is free at 10:00.
+    provider.fetch_all.return_value = (
+        permit,
+        [reservation("in-630", "630"), reservation("in-2222", "2222")],
+        [],
+        [targets[1]],
     )
     coordinator = CityVisitorParkingCoordinator(
         hass,
@@ -555,6 +686,26 @@ def test_normalize_balances_handles_invalid_input() -> None:
     assert _normalize_balances(cast("Permit", permit)) == (
         Balance(kind="time", amount=0.0, unit=None),
         Balance(kind="money", amount=1.5, unit="EURO"),
+    )
+
+
+def test_normalize_balances_reads_expiry_in_utc() -> None:
+    """A balance expiry becomes a UTC datetime; an unreadable one is unknown."""
+    permit = {
+        "balances": [
+            {"amount": 60, "unit": "MINUTE", "expires_at": "2026-12-31T23:59:59+01:00"},
+            {"amount": 2, "unit": "EURO", "expires_at": "not a date"},
+        ]
+    }
+
+    assert _normalize_balances(cast("Permit", permit)) == (
+        Balance(
+            kind="time",
+            amount=60,
+            unit="MINUTE",
+            expires_at=datetime(2026, 12, 31, 22, 59, 59, tzinfo=UTC),
+        ),
+        Balance(kind="money", amount=2, unit="EURO"),
     )
 
 

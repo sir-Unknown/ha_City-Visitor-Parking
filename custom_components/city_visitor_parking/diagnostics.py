@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 from homeassistant.components import diagnostics as diagnostics_util
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 
-from .const import CONF_AUTO_END, CONF_OPERATING_TIME_OVERRIDES
+from .const import CONF_AUTO_END, CONF_OPERATING_TIME_OVERRIDES, CONF_PERMIT_ID
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 
     from .runtime_data import CityVisitorParkingConfigEntry
 
-TO_REDACT: Final[list[str]] = [CONF_PASSWORD, CONF_USERNAME]
+# Older entries of some providers stored the login code as permit ID, so the permit ID
+# is treated as a credential.
+TO_REDACT: Final[list[str]] = [CONF_PASSWORD, CONF_PERMIT_ID, CONF_USERNAME]
 
 
 class _DiagnosticsModule(Protocol):
@@ -45,7 +47,7 @@ async def async_get_config_entry_diagnostics(
         "entry_data": _async_redact_data(dict(entry.data), TO_REDACT),
         "options": _async_redact_data(dict(entry.options), TO_REDACT),
         "runtime": {
-            "permit_id": entry.runtime_data.permit_id,
+            "permit_id": diagnostics_util.REDACTED,
             # False: the provider served another permit than the entry's (#261).
             "permit_matches_entry": coordinator.permit_matches_entry,
             "update_interval": coordinator.update_interval.total_seconds()
@@ -69,6 +71,7 @@ async def async_get_config_entry_diagnostics(
                 {
                     "parking_area_id": parking_area.parking_area_id,
                     "name": parking_area.name,
+                    "description": parking_area.description,
                     "paid_hours_blocks": len(parking_area.paid_hours),
                     "is_paid_now": parking_area.paid_parking_status.is_paid_now,
                 }
@@ -84,4 +87,7 @@ async def async_get_config_entry_diagnostics(
                 CONF_OPERATING_TIME_OVERRIDES, {}
             ),
         },
+        # Sanitized by the library; its shape follows the provider API, so it is
+        # passed on unchanged.
+        "provider": entry.runtime_data.provider.diagnostics(),
     }

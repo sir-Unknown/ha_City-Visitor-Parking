@@ -30,18 +30,23 @@ if TYPE_CHECKING:
     )
 
 
-def utc_iso(value: datetime | None) -> str | None:
-    """Return a UTC ISO8601 timestamp string."""
+def local_iso(value: datetime | None) -> str | None:
+    """Return an ISO 8601 timestamp in the Home Assistant time zone, with its offset.
+
+    Times are kept in UTC internally; responses and attributes show them in local time
+    so a reader does not mistake a UTC clock time for a local one. The offset keeps the
+    value unambiguous for parsers.
+    """
     if value is None:
         return None
-    return dt_util.as_utc(value).isoformat()
+    return dt_util.as_local(value).isoformat()
 
 
 def timerange_payload(window: TimeRange) -> dict[str, str]:
     """Convert a time range to a JSON-serializable payload."""
     return {
-        "start": utc_iso(window.start) or "",
-        "end": utc_iso(window.end) or "",
+        "start": local_iso(window.start) or "",
+        "end": local_iso(window.end) or "",
     }
 
 
@@ -84,8 +89,8 @@ def reservation_parking_area_payload(
         parking_area.paid_hours, options, reference
     )
     if window is not None and window.start < reservation.end_time:
-        payload["parking_area_paid_start"] = utc_iso(window.start) or ""
-        payload["parking_area_paid_end"] = utc_iso(window.end) or ""
+        payload["parking_area_paid_start"] = local_iso(window.start) or ""
+        payload["parking_area_paid_end"] = local_iso(window.end) or ""
     return payload
 
 
@@ -102,8 +107,8 @@ def reservation_payload(
     """
     payload: dict[str, str] = {
         "reservation_id": reservation.reservation_id,
-        "start_time": utc_iso(reservation.start_time) or "",
-        "end_time": utc_iso(reservation.end_time) or "",
+        "start_time": local_iso(reservation.start_time) or "",
+        "end_time": local_iso(reservation.end_time) or "",
         **reservation_parking_area_payload(reservation, parking_areas, options, now),
     }
 
@@ -233,11 +238,37 @@ def _availability_payload(
     return {
         "state": state,
         "is_paid_now": is_paid_now,
-        "next_change_time": utc_iso(next_change_time),
+        "next_change_time": local_iso(next_change_time),
         "window_kind": window_kind,
-        "window_start": utc_iso(effective_window.start) if effective_window else None,
-        "window_end": utc_iso(effective_window.end) if effective_window else None,
+        "window_start": local_iso(effective_window.start) if effective_window else None,
+        "window_end": local_iso(effective_window.end) if effective_window else None,
         "effective_windows_today": effective_windows_today,
+    }
+
+
+def parking_area_status_payload(
+    parking_area: ParkingArea,
+    options: Mapping[str, object],
+    now: datetime,
+    *,
+    stale: bool = False,
+) -> dict[str, object]:
+    """Return the state and window of one parking area (card ParkingAreaStatus)."""
+    parking_area_status = _availability_payload(
+        parking_area.paid_hours,
+        parking_area.paid_parking_status,
+        options,
+        now,
+        stale=stale,
+    )
+    del parking_area_status["effective_windows_today"]
+    del parking_area_status["is_paid_now"]
+    return {
+        "parking_area_id": parking_area.parking_area_id,
+        "name": parking_area.name,
+        # Extra provider label, such as the zone of a parking area; None when absent.
+        "description": parking_area.description,
+        **parking_area_status,
     }
 
 
@@ -264,24 +295,10 @@ def build_status_payload(
     effective_windows_today = cast(
         "list[TimeRange]", default_status.pop("effective_windows_today")
     )
-    parking_areas: list[dict[str, object]] = []
-    for parking_area in data.parking_areas:
-        parking_area_status = _availability_payload(
-            parking_area.paid_hours,
-            parking_area.paid_parking_status,
-            options,
-            now,
-            stale=stale,
-        )
-        del parking_area_status["effective_windows_today"]
-        del parking_area_status["is_paid_now"]
-        parking_areas.append(
-            {
-                "parking_area_id": parking_area.parking_area_id,
-                "name": parking_area.name,
-                **parking_area_status,
-            }
-        )
+    parking_areas = [
+        parking_area_status_payload(parking_area, options, now, stale=stale)
+        for parking_area in data.parking_areas
+    ]
 
     return {
         **default_status,
@@ -293,15 +310,22 @@ def build_status_payload(
         ],
         "paid_hours": [timerange_payload(window) for window in data.paid_hours],
         "provider_window_start": (
-            utc_iso(provider_window.start) if provider_window else None
+            local_iso(provider_window.start) if provider_window else None
         ),
         "provider_window_end": (
-            utc_iso(provider_window.end) if provider_window else None
+            local_iso(provider_window.end) if provider_window else None
         ),
         "balances": [
-            {"amount": balance.amount, "unit": balance.unit, "kind": balance.kind}
+            {
+                "amount": balance.amount,
+                "unit": balance.unit,
+                "kind": balance.kind,
+                "expires_at": local_iso(balance.expires_at),
+            }
             for balance in data.balances
         ],
         "permit_id": data.permit_id,
         "parking_areas": parking_areas,
+        # Whether a parking area ID outside ``parking_areas`` may be entered.
+        "parking_area_free_input": data.parking_area_free_input,
     }

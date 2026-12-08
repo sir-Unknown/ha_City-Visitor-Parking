@@ -43,6 +43,7 @@ from custom_components.city_visitor_parking.models import (
     Reservation,
     TimeRange,
 )
+from custom_components.city_visitor_parking.payloads import timerange_payload
 from custom_components.city_visitor_parking.sensor import (
     BALANCE_SENSOR_CLASSES,
     LEGACY_BALANCE_SENSOR_KEY,
@@ -62,9 +63,7 @@ from custom_components.city_visitor_parking.sensor import (
     RemainingMoneyBalanceSensor,
     RemainingTimeBalanceSensor,
     RemainingUsesSensor,
-    _as_utc_iso,
     _next_end_time,
-    _timerange_to_dict,
     async_setup_entry,
 )
 from custom_components.city_visitor_parking.time_windows import current_or_next_window
@@ -193,8 +192,8 @@ async def test_paid_parking_status_uses_overrides() -> None:
             start=expected_override_start,
             end=expected_override_end,
         )
-        expected_provider = _timerange_to_dict(paid_hours[0])
-        expected_user = _timerange_to_dict(expected_window)
+        expected_provider = timerange_payload(paid_hours[0])
+        expected_user = timerange_payload(expected_window)
         assert attributes["Today provider"] == [expected_provider]
         assert attributes["Today user entered"] == [expected_user]
         assert attributes["Next provider"] == expected_provider
@@ -709,13 +708,11 @@ def test_sensor_helpers() -> None:
     )
     assert _next_end_time(data_no_active) is None
     assert _next_end_time(data_with_active) == datetime(2025, 1, 1, 7, 30, tzinfo=UTC)
-    assert _as_utc_iso(None) == ""
 
     window = TimeRange(
         start=datetime(2025, 1, 1, 8, 0, tzinfo=UTC),
         end=datetime(2025, 1, 1, 9, 0, tzinfo=UTC),
     )
-    assert _timerange_to_dict(window)["start"].endswith("+00:00")
     assert current_or_next_window([window], datetime(2025, 1, 1, 7, 0, tzinfo=UTC))
     assert (
         current_or_next_window([window], datetime(2025, 1, 1, 9, 0, tzinfo=UTC)) is None
@@ -857,8 +854,8 @@ async def test_parking_area_sensors_created_for_each_parking_area(
     assert availability.native_value == STATE_PAID
     attributes = availability.extra_state_attributes
     assert attributes is not None
-    assert attributes["Next provider"] == _timerange_to_dict(_CURRENT_WINDOW)
-    assert attributes["Today user entered"] == [_timerange_to_dict(_CURRENT_WINDOW)]
+    assert attributes["Next provider"] == timerange_payload(_CURRENT_WINDOW)
+    assert attributes["Today user entered"] == [timerange_payload(_CURRENT_WINDOW)]
     assert _sensor("10", "paid_parking").native_value == "free"
     assert _sensor("632", "paid_parking").native_value == "free"
 
@@ -987,6 +984,8 @@ async def test_active_reservations_sensor_lists_area_windows_without_plates() ->
     assert item["parking_area_id"] == "630"
     assert item["parking_area_name"] == "Z630"
     # The reservation's own parking area decides, not the default parking area (10).
-    assert item["parking_area_paid_start"] == _CURRENT_WINDOW.start.isoformat()
-    assert item["parking_area_paid_end"] == _CURRENT_WINDOW.end.isoformat()
+    assert (
+        item["parking_area_paid_start"] == timerange_payload(_CURRENT_WINDOW)["start"]
+    )
+    assert item["parking_area_paid_end"] == timerange_payload(_CURRENT_WINDOW)["end"]
     assert "license_plate" not in item

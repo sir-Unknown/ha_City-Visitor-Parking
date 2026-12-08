@@ -32,6 +32,24 @@ def parse_comma_separated(value: str) -> list[str]:
     return [x.strip() for x in value.split(",") if x.strip()]
 
 
+def normalize_parking_area_ids(value: object) -> list[str]:
+    """Return the stripped, non-empty parking area IDs of a list, first ones kept.
+
+    Used for the favorite parking areas option, both on input and when reading the
+    stored option, so a hand-edited or legacy value cannot break a refresh.
+    """
+    if not isinstance(value, list | tuple):
+        return []
+    parking_area_ids: list[str] = []
+    for item in cast("list[object] | tuple[object, ...]", value):
+        if not isinstance(item, str):
+            continue
+        parking_area_id = item.strip()
+        if parking_area_id and parking_area_id not in parking_area_ids:
+            parking_area_ids.append(parking_area_id)
+    return parking_area_ids
+
+
 def get_attr(obj: object, name: str) -> object | None:
     """Return attribute or mapping value for name."""
     if isinstance(obj, Mapping):

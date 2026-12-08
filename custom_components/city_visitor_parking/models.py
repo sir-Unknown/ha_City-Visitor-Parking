@@ -65,6 +65,8 @@ class ParkingArea:
     name: str
     paid_hours: tuple[TimeRange, ...]
     paid_parking_status: PaidParkingStatus
+    # Extra label from the provider, such as the zone the parking area belongs to.
+    description: str | None = None
 
 
 type BalanceKind = Literal["time", "money", "times"]
@@ -81,6 +83,8 @@ class Balance:
     amount: float
     # Library balance unit; None when the provider reports none (a time balance).
     unit: str | None
+    # When the remaining amount lapses, in UTC; None when the provider reports none.
+    expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,9 @@ class CoordinatorData:
     # default and matches ``paid_hours``. Empty when the provider has no parking area
     # selection.
     parking_areas: tuple[ParkingArea, ...] = ()
+    # Whether a parking area ID outside ``parking_areas`` may be requested, such as a
+    # number read from a parking machine. Only set when ``parking_areas`` is not empty.
+    parking_area_free_input: bool = False
 
     def parking_area(self, parking_area_id: str | None) -> ParkingArea | None:
         """Return the parking area with ``parking_area_id``, or None when unknown."""

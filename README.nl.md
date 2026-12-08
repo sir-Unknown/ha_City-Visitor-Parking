@@ -43,6 +43,7 @@ Met deze integratie kun je:
 - een parkeersessie starten, wijzigen en stoppen
 - snel een opgeslagen kenteken kiezen
 - het parkeergebied kiezen bij vergunningen voor meerdere parkeergebieden
+- favoriete parkeergebieden met hun betaaltijden bewaren, bij gemeenten waar je zelf een parkeergebied invult (**Instellingen** → **Apparaten & diensten** → **City Visitor Parking** → **Configureren**)
 - direct zien of parkeren betaald of gratis is
 - bezoekersparkeren automatiseren met je eigen automatiseringen en scripts
 
@@ -86,6 +87,7 @@ De integratie ondersteunt een groeiend aantal Nederlandse gemeenten en maakt ver
 | Letter | Gemeente         | Portaal                                                                                 |
 | ------ | ---------------- | --------------------------------------------------------------------------------------- |
 | **A**  | Amstelveen       | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
+|        | Amsterdam        | [parkeervergunningen.amsterdam.nl](https://parkeervergunningen.amsterdam.nl/login-ssp)  |
 |        | Apeldoorn        | [parkeren.apeldoorn.nl](https://parkeren.apeldoorn.nl/DVSPortal/)                       |
 |        | Assen            | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
 | **B**  | Bergen op Zoom   | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
@@ -142,6 +144,8 @@ De integratie ondersteunt een groeiend aantal Nederlandse gemeenten en maakt ver
 |        | Zevenaar         | [parkeren.zevenaar.nl](https://parkeren.zevenaar.nl/DVSPortal/)                         |
 |        | Zutphen          | [parkeren.zutphen.nl](https://parkeren.zutphen.nl/DVSPortal/)                           |
 |        | Zwolle           | [parkeerloket.zwolle.nl](https://parkeerloket.zwolle.nl/DVSPortal/)                     |
+
+**Amsterdam:** vul bij gebruikersnaam je _meldcode_ in en bij wachtwoord je _pincode_, de codes waarmee je inlogt op [Mijn Parkeren](https://parkeervergunningen.amsterdam.nl/login-ssp). Je vindt ze op de pagina van je vergunning in Mijn Parkeren nadat je bent ingelogd met DigiD of eHerkenning.
 
 ---
 

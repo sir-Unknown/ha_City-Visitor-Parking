@@ -78,9 +78,11 @@
         "description": "Pas het parkeergedrag aan voor deze vergunning: stel aangepaste betaaltijden in per dag, configureer gratis parkeerdagen en beheer het automatisch beëindigen van reserveringen.",
         "data": {
           "auto_end_reservation_when_free": "Reservaties automatisch beëindigen wanneer parkeren gratis is",
+          "favorite_parking_areas": "Favoriete parkeergebieden",
           "default_parking_area": "Standaard parkeergebied"
         },
         "data_description": {
+          "favorite_parking_areas": "ID's van parkeergebieden om toe te voegen aan de parkeergebieden van deze vergunning. Hun betaaltijden worden samen met de vergunning bijgewerkt en ze zijn te kiezen in de kaart en als standaard parkeergebied.",
           "default_parking_area": "Parkeergebied dat in de kaart vooraf is geselecteerd en wordt gebruikt als een reservering geen parkeergebied noemt. De statussensoren van het parkeergebied volgen dit gebied."
         },
         "sections": {
@@ -136,7 +138,9 @@
     "error": {
       "invalid_time_range": "De eindtijd moet na de starttijd liggen.",
       "invalid_override_format": "Voer tijdvakken in als HH:MM-HH:MM, gescheiden door komma's.",
-      "invalid_free_date_format": "Voer datums in als DD-MM (bijv. 25-12) of DD-MM-YYYY (bijv. 18-04-2025), gescheiden door komma's."
+      "invalid_free_date_format": "Voer datums in als DD-MM (bijv. 25-12) of DD-MM-YYYY (bijv. 18-04-2025), gescheiden door komma's.",
+      "invalid_parking_area": "Dit parkeergebied-ID is onbekend. Controleer het ID en probeer het opnieuw.",
+      "cannot_connect": "Kan geen verbinding maken. Controleer je netwerk en probeer het opnieuw."
     }
   },
   "services": {
@@ -162,7 +166,7 @@
         },
         "parking_area_id": {
           "name": "Parkeergebied",
-          "description": "Het parkeergebied waarin geparkeerd wordt, voor vergunningen met meerdere parkeergebieden. Laat leeg om het standaard parkeergebied te gebruiken."
+          "description": "Het parkeergebied waarin geparkeerd wordt, voor vergunningen met meerdere parkeergebieden. Sommige gemeenten accepteren ook het nummer op een parkeerautomaat. Laat leeg om het standaard parkeergebied te gebruiken."
         }
       }
     },
@@ -416,6 +420,10 @@
     "permit_not_found": {
       "title": "Vergunning van {name} is niet meer beschikbaar",
       "description": "Het bezoekersparkeren-account heeft geen actieve vergunning meer voor **{name}**, bijvoorbeeld omdat de vergunning is afgelopen of de machtiging is ingetrokken. De entiteiten blijven onbeschikbaar; de integratie schakelt nooit over op een andere vergunning van het account.\n\nAls de vergunning weer actief wordt, verdwijnt deze melding vanzelf. Verwijder anders deze entry en voeg de integratie opnieuw toe om een vergunning te kiezen die nog actief is."
+    },
+    "permit_id_replaced": {
+      "title": "Vergunnings-ID van {name} bijgewerkt",
+      "description": "Een eerdere versie gebruikte je inlogcode als vergunnings-ID van **{name}**. Die is vervangen door de vergunnings-ID in de naam van de entry, de apparaatnaam en {count} entiteit-ID's, zodat de inlogcode daar niet meer in staat.\n\nPas automatiseringen, scripts en dashboards aan die de oude entiteit-ID's gebruiken. Daarna kun je deze melding negeren."
     }
   },
   "entity": {

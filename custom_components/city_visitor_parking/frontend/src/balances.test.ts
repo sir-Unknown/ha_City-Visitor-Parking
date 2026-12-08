@@ -22,6 +22,7 @@ const payload = (balances: unknown): PaidParkingStatusResponse =>
     window_end: null,
     balances,
     parking_areas: [],
+    parking_area_free_input: false,
   }) as PaidParkingStatusResponse;
 
 describe("status balances", () => {
