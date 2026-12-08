@@ -16,6 +16,8 @@
 # Note: the release environment must require manual approval (required
 # reviewers) in GitHub settings; without that rule the job runs unattended.
 name: Release
+# Started by hand, so name each run after its tag as a published release would be.
+run-name: ${{ inputs.tag }}
 
 on:
   # Drafts are prepared explicitly so HACS cannot see a half-built release.
