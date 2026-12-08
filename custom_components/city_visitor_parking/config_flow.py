@@ -560,11 +560,12 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
             free_dates = _normalize_free_dates(cast("str", raw_free_dates), errors)
             if errors:
                 return self._show_form(user_input, errors)
-            favorite_parking_areas = await self._async_favorite_parking_areas(
-                user_input, errors
-            )
-            if errors:
-                return self._show_form(user_input, errors)
+            (
+                favorite_parking_areas,
+                favorite_errors,
+            ) = await self._async_favorite_parking_areas(user_input)
+            if favorite_errors:
+                return self._show_form(user_input, favorite_errors)
 
             options: dict[str, object] = {
                 CONF_AUTO_END: cast("bool", user_input[CONF_AUTO_END]),
@@ -612,20 +613,20 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         return runtime
 
     async def _async_favorite_parking_areas(
-        self, user_input: Mapping[str, object], errors: dict[str, str]
-    ) -> list[str]:
-        """Return the favorite parking area IDs to store; check new ones first.
+        self, user_input: Mapping[str, object]
+    ) -> tuple[list[str], dict[str, str]]:
+        """Return the favorite parking area IDs to store and the form errors.
 
         Without the field in the form the stored IDs are kept. An ID that is already
         stored or listed for the permit needs no check; any other ID is resolved by the
-        provider, which rejects an unknown one.
+        provider, which rejects an unknown one. The first failing ID stops the check.
         """
         stored = normalize_parking_area_ids(
             self._config_entry.options.get(CONF_FAVORITE_PARKING_AREAS)
         )
         runtime = self._favorite_parking_areas_runtime()
         if CONF_FAVORITE_PARKING_AREAS not in user_input or runtime is None:
-            return stored
+            return stored, {}
         favorite_parking_areas = normalize_parking_area_ids(
             user_input[CONF_FAVORITE_PARKING_AREAS]
         )
@@ -641,17 +642,17 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                     partial(runtime.provider.get_reservation_target, parking_area_id)
                 )
             except ValidationError:
-                errors[CONF_FAVORITE_PARKING_AREAS] = "invalid_parking_area"
-                break
+                return favorite_parking_areas, {
+                    CONF_FAVORITE_PARKING_AREAS: "invalid_parking_area"
+                }
             except PyCityVisitorParkingError as err:
                 _LOGGER.debug(
                     "Checking a favorite parking area failed for %s: %s",
                     self._config_entry.title,
                     type(err).__name__,
                 )
-                errors["base"] = "cannot_connect"
-                break
-        return favorite_parking_areas
+                return favorite_parking_areas, {"base": "cannot_connect"}
+        return favorite_parking_areas, {}
 
     def _parking_area_choices(self) -> list[tuple[str, str]]:
         """Return ``(parking_area_id, label)`` per parking area, or [] when unknown.
