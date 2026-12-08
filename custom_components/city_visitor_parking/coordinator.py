@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
@@ -14,7 +15,15 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 from homeassistant.util import dt as dt_util
-from pycityvisitorparking import AuthError, NetworkError, ProviderError
+from pycityvisitorparking import (
+    BALANCE_UNIT_EURO,
+    BALANCE_UNIT_MINUTE,
+    BALANCE_UNIT_TIMES,
+    RESERVATION_TARGET_SELECTION_FREE_INPUT,
+    AuthError,
+    NetworkError,
+    ProviderError,
+)
 from pycityvisitorparking.exceptions import (
     NotFoundError,
     PyCityVisitorParkingError,
@@ -25,8 +34,12 @@ from pycityvisitorparking.exceptions import (
 from .auth import async_provider_login, has_stored_credentials
 from .const import (
     AUTO_END_COOLDOWN,
+    BALANCE_KIND_MONEY,
+    BALANCE_KIND_TIME,
+    BALANCE_KIND_TIMES,
     CONF_AUTO_END,
     CONF_DEFAULT_PARKING_AREA,
+    CONF_FAVORITE_PARKING_AREAS,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     ERROR_CODE_PERMIT_NOT_FOUND,
@@ -37,9 +50,10 @@ from .const import (
     TRANSITION_BUFFER,
     TRANSITION_LOOKAHEAD,
 )
-from .helpers import get_attr
+from .helpers import get_attr, normalize_parking_area_ids
 from .models import (
     AutoEndState,
+    Balance,
     CoordinatorData,
     PaidParkingStatus,
     ParkingArea,
@@ -51,7 +65,7 @@ from .time_windows import windows_for_today
 from .version import async_get_versions, build_log_block
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping
+    from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
@@ -59,6 +73,8 @@ if TYPE_CHECKING:
     from pycityvisitorparking import Permit
     from pycityvisitorparking import Reservation as ProviderReservation
     from pycityvisitorparking.provider.base import BaseProvider as ProviderProtocol
+
+    from .models import BalanceKind
 else:
 
     class ProviderProtocol(Protocol):
@@ -66,6 +82,7 @@ else:
 
         async def fetch_all(
             self,
+            reservation_target_ids: Sequence[str] = (),
         ) -> tuple[object, list[object], list[object], list[object]]:
             """Return permit, reservations, favorites, and reservation targets."""
             raise NotImplementedError
@@ -83,6 +100,15 @@ else:
     ProviderReservation = object
 
 _LOGGER = logging.getLogger(__name__)
+
+# Library balance unit to integration balance kind. A balance without a unit has
+# always been shown as minutes, so it stays a time balance.
+_BALANCE_KIND_BY_UNIT: Final[Mapping[str | None, BalanceKind]] = {
+    BALANCE_UNIT_MINUTE: BALANCE_KIND_TIME,
+    None: BALANCE_KIND_TIME,
+    BALANCE_UNIT_EURO: BALANCE_KIND_MONEY,
+    BALANCE_UNIT_TIMES: BALANCE_KIND_TIMES,
+}
 
 
 def permit_not_found_issue_id(entry_id: str) -> str:
@@ -140,6 +166,12 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
     async def _async_update_data(self) -> CoordinatorData:
         """Fetch data from the API and normalize it."""
         ha_cvp_version, pycvp_version = await async_get_versions(self.hass)
+        options = self._options()
+        # The user's favorite parking areas are resolved by the library after the
+        # provider's own ones; IDs it cannot resolve are skipped, not an error.
+        favorite_parking_area_ids = normalize_parking_area_ids(
+            options.get(CONF_FAVORITE_PARKING_AREAS)
+        )
         try:
             _LOGGER.debug(
                 "Fetching permit, reservations, and favorites for %s (permit %s)",
@@ -155,13 +187,19 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 reservations,
                 favorites,
                 targets,
-            ) = await self.async_call_with_relogin(self._provider.fetch_all)
+            ) = await self.async_call_with_relogin(
+                lambda: self._provider.fetch_all(
+                    reservation_target_ids=favorite_parking_area_ids
+                )
+            )
             _LOGGER.debug(
-                "Provider %s fetch_all duration: %.3fs — reservations=%s favorites=%s",
+                "Provider %s fetch_all duration: %.3fs — reservations=%s favorites=%s "
+                "parking_areas=%s",
                 self._entry_title,
                 time.perf_counter() - started,
                 len(reservations or []),
                 len(favorites or []),
+                len(targets or []),
             )
             if self._unavailable_logged:
                 _LOGGER.info("Visitor parking data is available again")
@@ -234,12 +272,10 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
             raise UpdateFailed("Unexpected error") from err
 
         self._check_provider_permit(permit)
-        remaining_balance = _normalize_remaining_balance(permit)
-        balance_unit = get_attr(permit, "balance_unit")
+        balances = _normalize_balances(permit)
         normalized_reservations = normalize_reservations(reservations)
         normalized_favorites = _normalize_favorites(favorites)
         now = dt_util.utcnow()
-        options = self._options()
         active_reservations = _active_reservations(normalized_reservations, now)
         parking_areas = _order_default_parking_area_first(
             _normalize_parking_areas(targets, options, now),
@@ -260,14 +296,17 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
 
         data = CoordinatorData(
             permit_id=self._permit_id,
-            permit_remaining_balance=remaining_balance,
-            permit_balance_unit=balance_unit if isinstance(balance_unit, str) else None,
+            balances=balances,
             paid_hours=tuple(paid_hours),
             reservations=tuple(normalized_reservations),
             favorites=tuple(normalized_favorites),
             paid_parking_status=paid_parking_status,
             active_reservations=tuple(active_reservations),
             parking_areas=tuple(parking_areas),
+            # The library accepts other target IDs only while the permit lists targets.
+            parking_area_free_input=bool(parking_areas)
+            and getattr(self._provider, "reservation_target_selection", None)
+            == RESERVATION_TARGET_SELECTION_FREE_INPUT,
         )
 
         next_interval = self._compute_next_interval(data, now)
@@ -418,8 +457,16 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         for reservation in data.active_reservations:
             # Parking areas have different paid hours, so judge each reservation by its
             # own parking area; fall back to the permit's default parking area when it
-            # is unknown.
+            # is unknown. A free input permit's unlisted (typed) parking area has its
+            # own, unknown paid hours: its reservation is not ended, because the
+            # default parking area may be free while that one is still paid.
             parking_area = data.parking_area(reservation.parking_area_id)
+            if (
+                parking_area is None
+                and reservation.parking_area_id is not None
+                and data.parking_area_free_input
+            ):
+                continue
             availability = (
                 parking_area.paid_parking_status
                 if parking_area is not None
@@ -598,24 +645,31 @@ def _normalize_parking_areas(
     """
     if not isinstance(targets, list):
         return []
-    parking_areas: list[ParkingArea] = []
-    for raw_parking_area in cast("list[object]", targets):
-        parking_area_id = get_attr(raw_parking_area, "id")
-        if parking_area_id is None:
-            continue
-        name = get_attr(raw_parking_area, "name")
-        paid_hours = _normalize_paid_hours(raw_parking_area)
-        parking_areas.append(
-            ParkingArea(
-                parking_area_id=str(parking_area_id),
-                name=str(name) if name else str(parking_area_id),
-                paid_hours=tuple(paid_hours),
-                paid_parking_status=_compute_paid_parking_status(
-                    paid_hours, options, now
-                ),
-            )
-        )
-    return parking_areas
+    return [
+        parking_area
+        for raw_parking_area in cast("list[object]", targets)
+        if (parking_area := normalize_parking_area(raw_parking_area, options, now))
+        is not None
+    ]
+
+
+def normalize_parking_area(
+    target: object, options: Mapping[str, object], now: datetime
+) -> ParkingArea | None:
+    """Normalize one library reservation target to a parking area; None without ID."""
+    parking_area_id = get_attr(target, "id")
+    if parking_area_id is None:
+        return None
+    name = get_attr(target, "name")
+    description = get_attr(target, "description")
+    paid_hours = _normalize_paid_hours(target)
+    return ParkingArea(
+        parking_area_id=str(parking_area_id),
+        name=str(name) if name else str(parking_area_id),
+        paid_hours=tuple(paid_hours),
+        paid_parking_status=_compute_paid_parking_status(paid_hours, options, now),
+        description=str(description) if description else None,
+    )
 
 
 def _order_default_parking_area_first(
@@ -634,17 +688,68 @@ def _order_default_parking_area_first(
     return parking_areas
 
 
-def _normalize_remaining_balance(permit: Permit) -> float:
-    """Normalize remaining balance (minutes, times, or monetary amount)."""
-    raw = get_attr(permit, "remaining_balance")
+def _normalize_balances(permit: Permit) -> tuple[Balance, ...]:
+    """Return the permit's balances, at most one per kind, primary first.
+
+    A balance with a unit the integration does not know, or an amount that is
+    not a number, is skipped instead of shown as zero, which could trigger
+    "balance used up" automations. Amounts are clamped to zero or more.
+    """
+    raw_balances = get_attr(permit, "balances")
+    if not isinstance(raw_balances, list | tuple):
+        return ()
+    balances: list[Balance] = []
+    for raw_balance in cast("list[object] | tuple[object, ...]", raw_balances):
+        unit = get_attr(raw_balance, "unit")
+        if unit is not None and not isinstance(unit, str):
+            _LOGGER.debug("Skipping a permit balance without a text unit")
+            continue
+        kind = _BALANCE_KIND_BY_UNIT.get(unit)
+        amount = _normalize_balance_amount(get_attr(raw_balance, "amount"))
+        if kind is None:
+            _LOGGER.debug("Skipping a permit balance with unknown unit %r", unit)
+            continue
+        if amount is None:
+            _LOGGER.debug("Skipping a %s balance whose amount is not a number", kind)
+            continue
+        # The library sends at most one balance per unit, but MINUTE and no unit
+        # both map to time; the first one is the primary balance, so it wins.
+        if any(balance.kind == kind for balance in balances):
+            continue
+        balances.append(
+            Balance(
+                kind=kind,
+                amount=amount,
+                unit=unit,
+                expires_at=_normalize_optional_datetime(
+                    get_attr(raw_balance, "expires_at")
+                ),
+            )
+        )
+    return tuple(balances)
+
+
+def _normalize_optional_datetime(raw: object) -> datetime | None:
+    """Return a UTC datetime, or None when the value is missing or unreadable."""
     if raw is None:
-        return 0.0
+        return None
     try:
-        if not isinstance(raw, int | float | str):
-            return 0.0
+        return _as_utc_datetime(raw)
+    except ValueError:
+        _LOGGER.debug("Ignoring an unreadable balance expiry")
+        return None
+
+
+def _normalize_balance_amount(raw: object) -> float | None:
+    """Return a non-negative balance amount, or None when it is not a number."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        return None
+    try:
         value = float(raw)
-    except TypeError, ValueError:
-        return 0.0
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
     return max(0.0, value)
 
 

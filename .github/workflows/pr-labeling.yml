@@ -1,8 +1,14 @@
 ---
-# Centralizes all pull request labeling behavior in one pull_request_target
-# workflow. Path labels are informational, exactly one category label drives
+# Centralizes all pull request labeling behavior in one pull_request workflow.
+# Path labels are informational, exactly one category label drives
 # changelog/release categorization, and a final verification step enforces that
 # the PR ends up with a valid category label.
+#
+# Runs on pull_request, as GitHub recommends; its token can write labels only on
+# PRs from branches in this repository. On PRs from forks and Dependabot the
+# token is read-only, so the labeling jobs are skipped there: Dependabot labels
+# its own PRs through dependabot.yml and fork PRs are labeled by hand. The
+# verification still runs on every PR and reruns when a label is added.
 #
 # Responsibility split:
 #   - This workflow sets and validates PR labels.
@@ -12,7 +18,7 @@ name: PR labeling
 
 # yamllint disable-line rule:truthy
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] This workflow only labels PRs and validates labels; it does not check out or run PR code.
+  pull_request:
     types:
       - opened
       - edited
@@ -33,7 +39,7 @@ concurrency:
 jobs:
   path_labels:
     name: Apply path labels
-    if: github.event.action != 'edited' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    if: github.event.action != 'edited' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,7 +54,7 @@ jobs:
   category_label:
     name: Assign category label
     needs: [path_labels]
-    if: always() && !cancelled() && needs.path_labels.result != 'failure' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    if: always() && !cancelled() && needs.path_labels.result != 'failure' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -3,7 +3,7 @@
   <br>
   City Visitor Parking
   <br>
-  <sub><span style="font-size: 0.7em;">Beheer bezoekersparkeren in Home Assistant</span></sub>
+  <sub><span style="font-size: 0.7em;">Start and manage parking sessions for your visitors</span></sub>
 </h1>
 
 <p align="center">
@@ -36,15 +36,16 @@
 
 ## About this integration
 
-With **City Visitor Parking**, you can manage visitor parking permits for supported Dutch municipalities directly from Home Assistant.
+With **City Visitor Parking**, you can manage visitor parking permits for supported Dutch municipalities.
 
 With this integration, you can:
 
 - start, update, and stop a parking session
 - quickly select a saved license plate
 - choose the parking area for permits that cover several parking areas
+- keep favorite parking areas, with their paid parking hours, for municipalities where you enter a parking area yourself (**Settings** → **Devices & services** → **City Visitor Parking** → **Configure**)
 - instantly see whether parking is paid or free
-- automate visitor parking using Home Assistant automations and scripts
+- automate visitor parking with your own automations and scripts
 
 This means you no longer have to manually log in to the municipal parking portal every time.
 
@@ -52,9 +53,9 @@ This means you no longer have to manually log in to the municipal parking portal
 
 ## Device and entity names
 
-Each permit gets one device named `{municipality} - {permit ID}`, and its entity IDs start with that name. Some municipalities use long permit IDs. For shorter entity IDs, rename the device under **Settings** → **Devices & services** → **Devices** and let Home Assistant rename the entity IDs as well. Then update automations and dashboards that use the old entity IDs.
+Each permit gets one device named `{municipality} - {permit ID}`, and its entity IDs start with that name. Some municipalities use long permit IDs. For shorter entity IDs, rename the device under **Settings** → **Devices & services** → **Devices** and choose to rename the entity IDs as well. Then update automations and dashboards that use the old entity IDs.
 
-If your account has several permits, for example your own permit and one you were authorized on, setup asks which permit to add. Add the integration once per permit to use more than one. Each entry stays on its own permit; when that permit is no longer active, Home Assistant shows a repair instead of switching to another permit.
+If your account has several permits, for example your own permit and one you were authorized on, setup asks which permit to add. Add the integration once per permit to use more than one. Each entry stays on its own permit; when that permit is no longer active, a repair appears instead of the integration switching to another permit.
 
 ---
 
@@ -86,6 +87,7 @@ The integration supports a growing number of Dutch municipalities and connects t
 | Letter | Municipality     | Portal                                                                                  |
 | ------ | ---------------- | --------------------------------------------------------------------------------------- |
 | **A**  | Amstelveen       | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
+|        | Amsterdam        | [parkeervergunningen.amsterdam.nl](https://parkeervergunningen.amsterdam.nl/login-ssp)  |
 |        | Apeldoorn        | [parkeren.apeldoorn.nl](https://parkeren.apeldoorn.nl/DVSPortal/)                       |
 |        | Assen            | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
 | **B**  | Bergen op Zoom   | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
@@ -143,6 +145,8 @@ The integration supports a growing number of Dutch municipalities and connects t
 |        | Zutphen          | [parkeren.zutphen.nl](https://parkeren.zutphen.nl/DVSPortal/)                           |
 |        | Zwolle           | [parkeerloket.zwolle.nl](https://parkeerloket.zwolle.nl/DVSPortal/)                     |
 
+**Amsterdam:** sign in with the _meldcode_ as username and the _pincode_ as password, the codes you use on [Mijn Parkeren](https://parkeervergunningen.amsterdam.nl/login-ssp). Both are on your permit page in Mijn Parkeren after you log in with DigiD or eHerkenning.
+
 ---
 
 ## Is your municipality missing?
@@ -167,10 +171,8 @@ More information:
 
 ### English
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)<!-- ha-marketplace:exclude-end -->
 - [Configuration](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuration)
 - [Lovelace Cards](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Lovelace-Cards)
 - [Services](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Services)
@@ -181,10 +183,8 @@ More information:
 
 ### Nederlands
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)<!-- ha-marketplace:exclude-end -->
 - [Configuration](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuratie)
 - [Services](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Diensten)
 - [Troubleshooting](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Probleemoplossing)

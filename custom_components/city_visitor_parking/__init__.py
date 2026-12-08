@@ -12,7 +12,7 @@ import probatio as vol
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import CONF_RESOURCE_TYPE_WS, LOVELACE_DATA
 from homeassistant.components.lovelace.resources import ResourceStorageCollection
-from homeassistant.const import CONF_ID, CONF_TYPE, CONF_URL
+from homeassistant.const import CONF_ID, CONF_TYPE, CONF_URL, CONF_USERNAME
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -23,6 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_when_setup
+from homeassistant.util import slugify
 from pycityvisitorparking import AuthError, NetworkError
 from pycityvisitorparking.exceptions import (
     PyCityVisitorParkingError,
@@ -31,12 +32,13 @@ from pycityvisitorparking.exceptions import (
 
 from .auth import async_provider_login
 from .client import async_create_client
-from .config_flow import async_load_providers
+from .config_flow import async_load_providers, build_unique_id
 from .const import (
     CONF_API_URL,
     CONF_BASE_URL,
     CONF_DEFAULT_PARKING_AREA,
     CONF_DEMO_MODE,
+    CONF_FAVORITE_PARKING_AREAS,
     CONF_FREE_DATES,
     CONF_FREE_WEEKDAYS,
     CONF_GUI_URL,
@@ -54,7 +56,7 @@ from .coordinator import (
     async_create_permit_issue,
     permit_not_found_issue_id,
 )
-from .helpers import normalize_override_windows
+from .helpers import get_attr, normalize_override_windows, normalize_parking_area_ids
 from .models import AutoEndState, OperatingTimeOverrides, ProviderConfig
 from .runtime_data import CityVisitorParkingRuntimeData
 from .services import async_setup_services
@@ -64,6 +66,7 @@ from .websocket_api import async_setup_websocket
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.typing import ConfigType
+    from pycityvisitorparking.provider.base import BaseProvider
 
     from .runtime_data import CityVisitorParkingConfigEntry
 
@@ -93,6 +96,16 @@ _LEGACY_SENSOR_KEYS: Final[Mapping[str, str]] = {
 # Repair issue that tells users about the renamed state, attribute and
 # get_status values; the rename cannot be migrated for their automations.
 _PAID_PARKING_RENAMED_ISSUE_ID: Final = "paid_parking_renamed"
+# Repair issue (per entry) telling that a login code stored as permit ID was replaced.
+_PERMIT_ID_REPLACED_ISSUE: Final = "permit_id_replaced"
+# Providers whose earlier versions stored the login code as the entry's permit ID. For
+# the others the login code is the permit ID, so their entries are never touched.
+_LOGIN_CODE_PERMIT_ID_PROVIDERS: Final = frozenset({"amsterdam"})
+
+
+def permit_id_replaced_issue_id(entry_id: str) -> str:
+    """Return the repair issue id for an entry whose permit ID was replaced."""
+    return f"{_PERMIT_ID_REPLACED_ISSUE}_{entry_id}"
 
 
 class _ResourceStorage(Protocol):
@@ -319,6 +332,8 @@ async def async_setup_entry(
             raise ConfigEntryNotReady from err
         raise ConfigEntryError from err
 
+    await _async_replace_login_code_permit_id(hass, entry, provider)
+
     auto_end_state = AutoEndState()
     coordinator = CityVisitorParkingCoordinator(
         hass,
@@ -349,6 +364,9 @@ async def async_setup_entry(
         free_weekdays=list(raw_free_weekdays)
         if isinstance(raw_free_weekdays, list)
         else [],
+        favorite_parking_areas=normalize_parking_area_ids(
+            entry.options.get(CONF_FAVORITE_PARKING_AREAS)
+        ),
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -400,14 +418,20 @@ async def _async_update_listener(
         # Reload so the coordinator recomputes availability with new windows.
         await hass.config_entries.async_reload(entry.entry_id)
         return
+    favorite_parking_areas = normalize_parking_area_ids(
+        entry.options.get(CONF_FAVORITE_PARKING_AREAS)
+    )
+    favorites_changed = favorite_parking_areas != runtime.favorite_parking_areas
+    runtime.favorite_parking_areas = favorite_parking_areas
     data = runtime.coordinator.data
     default_parking_area = entry.options.get(CONF_DEFAULT_PARKING_AREA)
-    if (
+    if favorites_changed or (
         data.parking_areas
         and data.parking_areas[0].parking_area_id != default_parking_area
     ):
-        # The default parking area only changes which windows the permit-level state
-        # uses; a refresh recomputes it without reloading the entry.
+        # The coordinator reads both options on every update: favorites change which
+        # parking areas it fetches, the default parking area which windows the
+        # permit-level state uses. A refresh applies them without reloading the entry.
         await runtime.coordinator.async_request_refresh()
 
 
@@ -423,6 +447,130 @@ async def async_remove_entry(
 ) -> None:
     """Remove the entry's repair issue when the entry is deleted."""
     ir.async_delete_issue(hass, DOMAIN, permit_not_found_issue_id(entry.entry_id))
+    ir.async_delete_issue(hass, DOMAIN, permit_id_replaced_issue_id(entry.entry_id))
+
+
+async def _async_replace_login_code_permit_id(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry, provider: BaseProvider
+) -> None:
+    """Replace a login code that an older version stored as the entry's permit ID.
+
+    Only for providers in ``_LOGIN_CODE_PERMIT_ID_PROVIDERS``. The login code then
+    showed in the entry title, the device name and entity IDs. When the account has
+    exactly one permit and its ID differs from the stored one, it replaces the login
+    code there. Entity unique IDs move along, so history stays; entity IDs that
+    contain the login code are renamed and a repair tells the user to update
+    automations. Nothing changes when the account has several permits, when the
+    permit is already used by another entry or entity, or when anything is unsure:
+    this must never keep the entry from loading.
+    """
+    old_permit_id = entry.data.get(CONF_PERMIT_ID)
+    if (
+        entry.data.get(CONF_PROVIDER_ID) not in _LOGIN_CODE_PERMIT_ID_PROVIDERS
+        or not old_permit_id
+        or old_permit_id != entry.data.get(CONF_USERNAME)
+    ):
+        return
+    try:
+        permits = await provider.list_permits()
+    except PyCityVisitorParkingError as err:
+        _LOGGER.debug(
+            "Cannot replace the login code used as permit ID yet: %s",
+            type(err).__name__,
+        )
+        return
+    permit_ids = {
+        str(permit_id) for permit in permits if (permit_id := get_attr(permit, "id"))
+    }
+    if len(permit_ids) != 1:
+        _LOGGER.debug(
+            "Not replacing the login code used as permit ID: %d permits found",
+            len(permit_ids),
+        )
+        return
+    new_permit_id = permit_ids.pop()
+    if new_permit_id == old_permit_id:
+        return
+    municipality = str(entry.data.get(CONF_MUNICIPALITY))
+    new_unique_id = build_unique_id(
+        ProviderConfig(
+            provider_id=entry.data[CONF_PROVIDER_ID],
+            municipality_name=municipality,
+            base_url=entry.data.get(CONF_BASE_URL),
+            api_url=entry.data.get(CONF_API_URL),
+        ),
+        new_permit_id,
+    )
+    if any(
+        other.unique_id == new_unique_id
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != entry.entry_id
+    ):
+        _LOGGER.warning(
+            "Config entry %s uses the same permit as another entry; delete one of them",
+            entry.entry_id,
+        )
+        return
+
+    registry = er.async_get(hass)
+    old_unique_prefix = f"{entry.unique_id}:"
+    old_slug, new_slug = slugify(old_permit_id), slugify(new_permit_id)
+    unique_id_updates: dict[str, str] = {}
+    entity_id_updates: dict[str, str] = {}
+    claimed_entity_ids: set[str] = set()
+    entries = er.async_entries_for_config_entry(registry, entry.entry_id)
+    for registry_entry in entries:
+        if registry_entry.unique_id.startswith(old_unique_prefix):
+            key = registry_entry.unique_id.removeprefix(old_unique_prefix)
+            target = f"{new_unique_id}:{key}"
+            owner = registry.async_get_entity_id(
+                registry_entry.domain, registry_entry.platform, target
+            )
+            if owner is not None and owner != registry_entry.entity_id:
+                _LOGGER.warning(
+                    "Not replacing the login code used as permit ID: %s "
+                    "is already registered; delete the entity that is no longer needed",
+                    owner,
+                )
+                return
+            unique_id_updates[registry_entry.entity_id] = target
+        domain, object_id = registry_entry.entity_id.split(".", 1)
+        new_entity_id = f"{domain}.{object_id.replace(old_slug, new_slug, 1)}"
+        if (
+            old_slug in object_id
+            and not registry.async_is_registered(new_entity_id)
+            and new_entity_id not in claimed_entity_ids
+        ):
+            entity_id_updates[registry_entry.entity_id] = new_entity_id
+            claimed_entity_ids.add(new_entity_id)
+    # Every change is checked above, so applying them cannot fail halfway.
+    for entity_id, target in unique_id_updates.items():
+        registry.async_update_entity(entity_id, new_unique_id=target)
+    for entity_id, target in entity_id_updates.items():
+        registry.async_update_entity(entity_id, new_entity_id=target)
+    renamed_entity_ids = len(entity_id_updates)
+
+    old_title = f"{municipality} - {old_permit_id}"
+    title = (
+        f"{municipality} - {new_permit_id}" if entry.title == old_title else entry.title
+    )
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_PERMIT_ID: new_permit_id},
+        unique_id=new_unique_id,
+        title=title,
+    )
+    # The device name follows the entry's permit ID when the entities are set up.
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        permit_id_replaced_issue_id(entry.entry_id),
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=_PERMIT_ID_REPLACED_ISSUE,
+        translation_placeholders={"name": title, "count": str(renamed_entity_ids)},
+    )
 
 
 async def _async_register_frontend(hass: HomeAssistant, _component: str) -> None:

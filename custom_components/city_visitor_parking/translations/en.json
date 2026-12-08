@@ -78,9 +78,11 @@
         "description": "Customize parking behavior for this permit: configure custom paid parking hours per day, set free parking days, and manage automatic reservation ending.",
         "data": {
           "auto_end_reservation_when_free": "Automatically end reservations when parking is free",
+          "favorite_parking_areas": "Favorite parking areas",
           "default_parking_area": "Default parking area"
         },
         "data_description": {
+          "favorite_parking_areas": "IDs of parking areas to add to this permit's parking areas. Their paid parking hours are updated together with the permit, and they can be chosen in the card and as the default parking area.",
           "default_parking_area": "Parking area that is preselected in the card and used when a reservation does not name a parking area. The parking area status sensors follow this parking area."
         },
         "sections": {
@@ -136,7 +138,9 @@
     "error": {
       "invalid_time_range": "End time must be after start time.",
       "invalid_override_format": "Enter time ranges in the format HH:MM-HH:MM, separated by commas.",
-      "invalid_free_date_format": "Enter dates as DD-MM (e.g. 25-12) or DD-MM-YYYY (e.g. 18-04-2025), separated by commas."
+      "invalid_free_date_format": "Enter dates as DD-MM (e.g. 25-12) or DD-MM-YYYY (e.g. 18-04-2025), separated by commas.",
+      "invalid_parking_area": "This parking area ID is unknown. Check the ID and try again.",
+      "cannot_connect": "Unable to connect. Check your network connection and try again."
     }
   },
   "services": {
@@ -162,7 +166,7 @@
         },
         "parking_area_id": {
           "name": "Parking area",
-          "description": "The parking area to park in, for permits that cover several parking areas. Leave empty to use the default parking area."
+          "description": "The parking area to park in, for permits that cover several parking areas. Some municipalities also accept the number shown on a parking machine. Leave empty to use the default parking area."
         }
       }
     },
@@ -416,6 +420,10 @@
     "permit_not_found": {
       "title": "Permit of {name} is no longer available",
       "description": "The visitor parking account no longer has an active permit for **{name}**, for example because the permit ended or the authorization was revoked. Its entities stay unavailable; the integration never switches to another permit of the account.\n\nIf the permit becomes active again, this repair disappears by itself. Otherwise delete this entry and add the integration again to choose a permit that is still active."
+    },
+    "permit_id_replaced": {
+      "title": "Permit ID of {name} updated",
+      "description": "An earlier version used your login code as the permit ID of **{name}**. It has been replaced by the permit ID in the entry name, the device name and {count} entity IDs, so the login code no longer appears there.\n\nUpdate automations, scripts and dashboards that use the old entity IDs. You can then ignore this repair."
     }
   },
   "entity": {
@@ -426,8 +434,14 @@
       "future_reservations": {
         "name": "Future reservations"
       },
-      "remaining_time": {
-        "name": "Remaining balance"
+      "remaining_time_balance": {
+        "name": "Remaining time balance"
+      },
+      "remaining_money_balance": {
+        "name": "Remaining money balance"
+      },
+      "remaining_uses": {
+        "name": "Remaining uses"
       },
       "paid_parking": {
         "name": "Paid parking",

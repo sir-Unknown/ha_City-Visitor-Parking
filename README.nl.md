@@ -1,9 +1,9 @@
 <h1 align="center">
   <img src="https://raw.githubusercontent.com/sir-Unknown/ha_City-Visitor-Parking/main/custom_components/city_visitor_parking/brand/icon@2x.png" alt="City Visitor Parking" height="80">
   <br>
-  City Visitor Parking
+  Bezoekersparkeren
   <br>
-  <sub><span style="font-size: 0.7em;">Beheer bezoekersparkeren in Home Assistant</span></sub>
+  <sub><span style="font-size: 0.7em;">Parkeersessies voor je bezoek starten en beheren</span></sub>
 </h1>
 
 <p align="center">
@@ -36,15 +36,16 @@
 
 ## Over deze integratie
 
-Met **City Visitor Parking** beheer je bezoekersparkeervergunningen van ondersteunde Nederlandse gemeenten rechtstreeks vanuit Home Assistant.
+Met **City Visitor Parking** beheer je bezoekersparkeervergunningen van ondersteunde Nederlandse gemeenten.
 
 Met deze integratie kun je:
 
 - een parkeersessie starten, wijzigen en stoppen
 - snel een opgeslagen kenteken kiezen
 - het parkeergebied kiezen bij vergunningen voor meerdere parkeergebieden
+- favoriete parkeergebieden met hun betaaltijden bewaren, bij gemeenten waar je zelf een parkeergebied invult (**Instellingen** → **Apparaten & diensten** → **City Visitor Parking** → **Configureren**)
 - direct zien of parkeren betaald of gratis is
-- bezoekersparkeren automatiseren met Home Assistant-automatiseringen en -scripts
+- bezoekersparkeren automatiseren met je eigen automatiseringen en scripts
 
 Zo hoef je niet elke keer handmatig in te loggen op het parkeerportaal van de gemeente.
 
@@ -52,9 +53,9 @@ Zo hoef je niet elke keer handmatig in te loggen op het parkeerportaal van de ge
 
 ## Apparaat- en entiteitsnamen
 
-Elke vergunning krijgt één apparaat met de naam `{gemeente} - {vergunnings-ID}`, en de entiteit-ID's beginnen met die naam. Sommige gemeenten gebruiken lange vergunnings-ID's. Voor kortere entiteit-ID's hernoem je het apparaat via **Instellingen** → **Apparaten & diensten** → **Apparaten** en laat je Home Assistant ook de entiteit-ID's hernoemen. Pas daarna automatiseringen en dashboards aan die de oude entiteit-ID's gebruiken.
+Elke vergunning krijgt één apparaat met de naam `{gemeente} - {vergunnings-ID}`, en de entiteit-ID's beginnen met die naam. Sommige gemeenten gebruiken lange vergunnings-ID's. Voor kortere entiteit-ID's hernoem je het apparaat via **Instellingen** → **Apparaten & diensten** → **Apparaten** en kies je ervoor de entiteit-ID's ook te hernoemen. Pas daarna automatiseringen en dashboards aan die de oude entiteit-ID's gebruiken.
 
-Heeft je account meerdere vergunningen, bijvoorbeeld je eigen vergunning en een vergunning waarvoor je gemachtigd bent, dan vraagt de installatie welke vergunning je wilt toevoegen. Voeg de integratie per vergunning toe om er meer dan één te gebruiken. Elke entry blijft bij zijn eigen vergunning; is die vergunning niet meer actief, dan toont Home Assistant een reparatiemelding in plaats van over te schakelen op een andere vergunning.
+Heeft je account meerdere vergunningen, bijvoorbeeld je eigen vergunning en een vergunning waarvoor je gemachtigd bent, dan vraagt de installatie welke vergunning je wilt toevoegen. Voeg de integratie per vergunning toe om er meer dan één te gebruiken. Elke entry blijft bij zijn eigen vergunning; is die vergunning niet meer actief, dan verschijnt er een reparatiemelding in plaats van dat de integratie overschakelt op een andere vergunning.
 
 ---
 
@@ -86,6 +87,7 @@ De integratie ondersteunt een groeiend aantal Nederlandse gemeenten en maakt ver
 | Letter | Gemeente         | Portaal                                                                                 |
 | ------ | ---------------- | --------------------------------------------------------------------------------------- |
 | **A**  | Amstelveen       | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
+|        | Amsterdam        | [parkeervergunningen.amsterdam.nl](https://parkeervergunningen.amsterdam.nl/login-ssp)  |
 |        | Apeldoorn        | [parkeren.apeldoorn.nl](https://parkeren.apeldoorn.nl/DVSPortal/)                       |
 |        | Assen            | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
 | **B**  | Bergen op Zoom   | [mijn.2park.nl](https://mijn.2park.nl/)                                                 |
@@ -143,6 +145,8 @@ De integratie ondersteunt een groeiend aantal Nederlandse gemeenten en maakt ver
 |        | Zutphen          | [parkeren.zutphen.nl](https://parkeren.zutphen.nl/DVSPortal/)                           |
 |        | Zwolle           | [parkeerloket.zwolle.nl](https://parkeerloket.zwolle.nl/DVSPortal/)                     |
 
+**Amsterdam:** vul bij gebruikersnaam je _meldcode_ in en bij wachtwoord je _pincode_, de codes waarmee je inlogt op [Mijn Parkeren](https://parkeervergunningen.amsterdam.nl/login-ssp). Je vindt ze op de pagina van je vergunning in Mijn Parkeren nadat je bent ingelogd met DigiD of eHerkenning.
+
 ---
 
 ## Ontbreekt jouw gemeente?
@@ -167,10 +171,8 @@ Meer informatie:
 
 ### Nederlands
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installatie](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installatie](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installatie)<!-- ha-marketplace:exclude-end -->
 - [Configuratie](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuratie)
 - [Diensten](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Diensten)
 - [Probleemoplossing](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Probleemoplossing)
@@ -178,10 +180,8 @@ Meer informatie:
 
 ### English
 
-- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)
-<!-- ha-marketplace:exclude-start -->
-- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)
-<!-- ha-marketplace:exclude-end -->
+- [Home](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Home)<!-- ha-marketplace:exclude-start -->
+- [Installation](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Installation)<!-- ha-marketplace:exclude-end -->
 - [Configuration](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Configuration)
 - [Lovelace Cards](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Lovelace-Cards)
 - [Services](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/Services)

@@ -42,6 +42,7 @@ from custom_components.city_visitor_parking.const import (
 )
 from custom_components.city_visitor_parking.models import (
     AutoEndState,
+    Balance,
     CoordinatorData,
     Favorite,
     PaidParkingStatus,
@@ -155,8 +156,8 @@ async def test_start_reservation_returns_the_confirmed_reservation(
 
     assert response == {
         "reservation_id": "res-new",
-        "start_time": start.isoformat(),
-        "end_time": end.isoformat(),
+        "start_time": dt_util.as_local(start).isoformat(),
+        "end_time": dt_util.as_local(end).isoformat(),
         "status": status,
         "attempts": 1,
     }
@@ -1577,8 +1578,7 @@ async def test_service_list_reservations_response(
     )
     data = CoordinatorData(
         permit_id="permit1",
-        permit_remaining_balance=0,
-        permit_balance_unit=None,
+        balances=(),
         paid_hours=(),
         reservations=(active_reservation, future_reservation, past_reservation),
         favorites=(Favorite(favorite_id="fav1", license_plate="AB1234", name="Ada"),),
@@ -1645,8 +1645,7 @@ async def test_service_list_reservations_stale(hass: HomeAssistant) -> None:
     now = datetime(2025, 1, 1, 12, 0, tzinfo=UTC)
     data = CoordinatorData(
         permit_id="permit1",
-        permit_remaining_balance=0,
-        permit_balance_unit=None,
+        balances=(),
         paid_hours=(),
         reservations=(
             Reservation(
@@ -1681,7 +1680,8 @@ async def test_service_list_reservations_stale(hass: HomeAssistant) -> None:
 
 
 async def test_service_get_status_response(hass: HomeAssistant) -> None:
-    """Get status should return effective and provider windows."""
+    """Get status should return effective and provider windows in local time."""
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
     await async_setup_services(hass)
 
     entry, device, _provider = _create_entry_with_device(
@@ -1694,7 +1694,8 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
             CONF_AUTO_END: True,
         },
     )
-    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    # 08:00 in Amsterdam, before the 11:00-12:00 local override.
+    now = datetime(2025, 1, 6, 7, 0, tzinfo=UTC)
 
     provider_range = TimeRange(
         start=datetime(2025, 1, 6, 9, 0, tzinfo=UTC),
@@ -1703,8 +1704,7 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
     effective_range = _override_range_for_day(now, time(11, 0), time(12, 0))
     entry.runtime_data.coordinator.data = CoordinatorData(
         permit_id="permit1",
-        permit_remaining_balance=90,
-        permit_balance_unit=None,
+        balances=(Balance(kind="time", amount=90, unit=None),),
         paid_hours=(provider_range,),
         reservations=(),
         favorites=(),
@@ -1731,20 +1731,30 @@ async def test_service_get_status_response(hass: HomeAssistant) -> None:
     assert response["is_paid_now"] is False
     assert response["window_kind"] == "next"
     assert response["permit_id"] == "permit1"
-    assert response["remaining_balance"] == EXPECTED_REMAINING_MINUTES
+    assert response["balances"] == [
+        {
+            "amount": EXPECTED_REMAINING_MINUTES,
+            "unit": None,
+            "kind": "time",
+            "expires_at": None,
+        }
+    ]
     assert response["stale"] is False
+    # Times carry the Home Assistant time zone offset, so 09:00 UTC reads 10:00.
     assert response["provider_windows_today"] == [
         {
-            "start": "2025-01-06T09:00:00+00:00",
-            "end": "2025-01-06T17:00:00+00:00",
+            "start": "2025-01-06T10:00:00+01:00",
+            "end": "2025-01-06T18:00:00+01:00",
         }
     ]
     assert response["effective_windows_today"] == [
         {
-            "start": effective_range.start.isoformat(),
-            "end": effective_range.end.isoformat(),
+            "start": "2025-01-06T11:00:00+01:00",
+            "end": "2025-01-06T12:00:00+01:00",
         }
     ]
+    assert response["window_start"] == "2025-01-06T11:00:00+01:00"
+    assert response["next_change_time"] == "2025-01-06T11:00:00+01:00"
 
 
 async def test_service_get_status_stale(hass: HomeAssistant) -> None:
@@ -1760,8 +1770,7 @@ async def test_service_get_status_stale(hass: HomeAssistant) -> None:
     )
     entry.runtime_data.coordinator.data = CoordinatorData(
         permit_id="permit1",
-        permit_remaining_balance=30,
-        permit_balance_unit=None,
+        balances=(Balance(kind="time", amount=30, unit=None),),
         paid_hours=(window,),
         reservations=(),
         favorites=(),
@@ -1816,8 +1825,7 @@ async def test_service_get_status_stale_recomputes_consistent_windows(
     )
     entry.runtime_data.coordinator.data = CoordinatorData(
         permit_id="permit1",
-        permit_remaining_balance=45,
-        permit_balance_unit=None,
+        balances=(Balance(kind="time", amount=45, unit=None),),
         paid_hours=(provider_range,),
         reservations=(),
         favorites=(),
@@ -1845,11 +1853,14 @@ async def test_service_get_status_stale_recomputes_consistent_windows(
     assert response["state"] == "free"
     assert response["is_paid_now"] is False
     assert response["window_kind"] == "next"
-    assert response["next_change_time"] == effective_range.start.isoformat()
+    assert (
+        response["next_change_time"]
+        == dt_util.as_local(effective_range.start).isoformat()
+    )
     assert response["effective_windows_today"] == [
         {
-            "start": effective_range.start.isoformat(),
-            "end": effective_range.end.isoformat(),
+            "start": dt_util.as_local(effective_range.start).isoformat(),
+            "end": dt_util.as_local(effective_range.end).isoformat(),
         }
     ]
 
@@ -1985,8 +1996,7 @@ def _coordinator_data(
     """Return empty coordinator data, optionally with selectable parking areas."""
     return CoordinatorData(
         permit_id=permit_id,
-        permit_remaining_balance=0,
-        permit_balance_unit=None,
+        balances=(),
         paid_hours=parking_areas[0].paid_hours if parking_areas else (),
         reservations=(),
         favorites=(),
@@ -2073,6 +2083,37 @@ async def test_service_start_reservation_rejects_unknown_parking_area(
     provider.start_reservation.assert_not_awaited()
 
 
+async def test_service_start_reservation_passes_a_free_input_parking_area(
+    hass: HomeAssistant,
+) -> None:
+    """With free input an unlisted parking area ID reaches the provider, trimmed."""
+    await async_setup_services(hass)
+    entry, device, provider = _create_entry_with_device(hass, "permit1")
+    entry.runtime_data.coordinator.data = replace(
+        _coordinator_data("permit1", (_parking_area("10"),)),
+        parking_area_free_input=True,
+    )
+    now = datetime(2025, 1, 1, 12, 0, tzinfo=UTC)
+
+    with freeze_time(now):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_START_RESERVATION,
+            {
+                ATTR_DEVICE_ID: device.id,
+                ATTR_START_TIME: now + timedelta(hours=1),
+                ATTR_END_TIME: now + timedelta(hours=2),
+                ATTR_LICENSE_PLATE: "AB1234",
+                ATTR_PARKING_AREA_ID: " 2222 ",
+            },
+            blocking=True,
+        )
+
+    assert (
+        provider.start_reservation.await_args.kwargs["reservation_target_id"] == "2222"
+    )
+
+
 def _create_entry_with_device(
     hass: HomeAssistant, permit_id: str, options: dict[str, object] | None = None
 ) -> tuple[MockConfigEntry, dr.DeviceEntry, AsyncMock]:
@@ -2122,6 +2163,7 @@ def _create_entry_with_device(
         operating_time_overrides={},
         free_dates="",
         free_weekdays=[],
+        favorite_parking_areas=[],
     )
     entry.runtime_data = runtime
 

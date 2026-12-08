@@ -46,6 +46,7 @@ from .models import Reservation
 from .payloads import (
     build_reservations_payload,
     build_status_payload,
+    local_iso,
     normalize_favorites,
     reservation_update_fields,
 )
@@ -411,18 +412,26 @@ def _resolve_parking_area_id(
 
     Without a requested parking area the default parking area (the first of the
     coordinator's parking areas, which honours the default chosen in the options) is
-    used, so the service and the card book in the same parking area.
+    used, so the service and the card book in the same parking area. Providers with
+    free input also accept an unlisted ID; the provider validates it.
     """
     data = cast("CoordinatorData | None", runtime.coordinator.data)
     parking_areas = data.parking_areas if data is not None else ()
     if requested is None:
         return parking_areas[0].parking_area_id if parking_areas else None
-    if data is None or data.parking_area(cast("str", requested)) is None:
+    requested_id = cast("str", requested).strip()
+    if (
+        data is None
+        or not requested_id
+        or (
+            data.parking_area(requested_id) is None and not data.parking_area_free_input
+        )
+    ):
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="invalid_parking_area",
         )
-    return cast("str", requested)
+    return requested_id
 
 
 # Largest difference between a requested and a booked time that still counts as
@@ -702,8 +711,8 @@ def _reservation_response(reservation: Reservation) -> dict[str, JsonValueType]:
     """Return the service response for a started or changed reservation."""
     return {
         "reservation_id": reservation.reservation_id,
-        "start_time": reservation.start_time.isoformat(),
-        "end_time": reservation.end_time.isoformat(),
+        "start_time": local_iso(reservation.start_time) or "",
+        "end_time": local_iso(reservation.end_time) or "",
         "status": "active" if reservation.start_time <= dt_util.utcnow() else "planned",
     }
 

@@ -96,7 +96,7 @@ Stable releases (`vX.Y.Z`) are built from `main` and pin the latest stable `pyci
 - Keep the feature branch current by merging `main` into it before tagging a pre-release.
 - Tag the head of the feature branch with an annotated tag `vX.Y.Z-<branch-slug>.N`, for example `v0.1.43-rotterdam-provider.1`. `X.Y.Z` is the next stable version; `N` is the next free number for that name. Never move or reuse a published tag; fix problems with a new number.
 - Wait for the `Validate` run on the tag to succeed, then create the draft pre-release from the existing tag: `gh release create <tag> --verify-tag --prerelease --draft --target <branch>`.
-- The top of the release body MUST state plainly what the pre-release is for (for example "test Rotterdam provider"), which branch it is built from, and what is known to be untested, so testers cannot mistake it for a general update. Keep the release title to the tag.
+- Write the release body from `.github/prerelease-notes.md` (see "Pre-release notes" below), so testers cannot mistake a pre-release for a general update. Keep the release title to the tag.
 - `release.yml` builds with the requirement pinned in `manifest.json` on the tagged commit. A `**PyPI:**` or `**Commit:**` line in the release body overrides it; leave both out unless a different library build is needed.
 - Merge the pull request only after the pre-release was tested and approved. A pull request that pins a library pre-release cannot merge: the `Release policy` check fails until the branch pins the latest stable release.
 - Two features that must be tested together go on a temporary integration branch from `main` that merges both; delete it after testing.
@@ -106,6 +106,7 @@ Stable releases (`vX.Y.Z`) are built from `main` and pin the latest stable `pyci
 Steps, for example for branch `fix/some-change`:
 
 ```bash
+cp .github/prerelease-notes.md notes.md                          # fill it in
 git tag -a v0.1.43-some-change.1 -m "Pre-release: test some change"
 git push origin v0.1.43-some-change.1
 gh run list --workflow Validate --branch v0.1.43-some-change.1   # wait for success
@@ -115,6 +116,18 @@ gh workflow run release.yml --ref main -f tag=v0.1.43-some-change.1
 # Approve the deployment; wait for build-release to succeed and check the zip.
 gh release edit v0.1.43-some-change.1 --draft=false               # publish when asked
 ```
+
+### Pre-release notes
+
+Home Assistant shows the release body in its update dialog, right above the Update button. Write it for the person who clicks Update, not for a reviewer:
+
+- **Caution block:** one plain sentence: what is tested, that it is not a stable release, and what is not verified. No heading inside the block: the update dialog runs a heading into the text after it.
+- **Action first:** when this version fixes a problem of an earlier pre-release, the first section says what went wrong for the user, what to do, and what happens then.
+- **Cumulative list:** `New since <last stable version>` lists every change of the pre-release series, one line each, in what the user notices. Testers then never need the notes of earlier pre-releases.
+- **Close** with what to keep disabled while testing and a short link where to report.
+- **Leave out:** tracebacks and exception names, branch names, pull request numbers other than the report link, library pins, and implementation detail. They belong in the pull request.
+- **No pins in the body:** a `**PyPI:**` or `**Commit:**` line is the build override described above, not information for testers.
+- **Stable releases:** the same applies to the Release Drafter header in `release-drafter-base.yml`.
 
 ### Pre-releases across both repositories
 
@@ -344,7 +357,7 @@ Entities are defined in `custom_components/city_visitor_parking/sensor.py`; the 
 ### Sensor rules
 
 - Count sensors (active reservations, future reservations, favorites) MUST be integers with `SensorStateClass.MEASUREMENT` so Home Assistant records statistics and draws graphs.
-- The remaining balance sensor follows the permit balance unit (duration in hours, `times`, or a currency). Its device class and unit are set dynamically in `_update_from_coordinator`. Do not give it `MEASUREMENT` together with the `MONETARY` device class; Home Assistant only allows `TOTAL` for monetary sensors.
+- A permit can have several balances, at most one per kind: time (unit `MINUTE` or no unit), money (`EURO`) and times (`TIMES`). Each kind has its own sensor (`remaining_time_balance` in hours, `remaining_money_balance` in euros, `remaining_uses`), added when the permit first reports that kind and unavailable while it does not. The monetary sensor uses `TOTAL`, never `MEASUREMENT`; Home Assistant only allows `TOTAL` for monetary sensors. The single legacy sensor (unique ID suffix `remaining_time`) is moved to the sensor of the permit's primary balance at setup.
 - Timestamp sensors use `SensorDeviceClass.TIMESTAMP` and have no `state_class`.
 - Availability is derived from paid-only validity plus the user's weekday overrides. The state is `paid` or `free`.
 - A new sensor MUST update `sensor.py`, both translation files, the entity tests, and the wiki entities/sensors page. Attribute names are part of the user-visible contract, so do not rename them silently.
@@ -427,9 +440,9 @@ Translate:
 - Include helpful non-PII troubleshooting data such as:
   - `provider_id`
   - municipality
-  - `permit_id`
   - polling interval
   - last update status
+- Redact `permit_id`: some providers use the login code as permit id, and older entries may still store it. Whether the provider's permit matches the entry (`permit_matches_entry`) is enough to troubleshoot.
 
 ## 18) Testing policy
 
@@ -486,6 +499,7 @@ README should cover:
 
 - The Home Assistant Marketplace shows `README.<language>.md` matching the user's language and falls back to `README.md`. Keep `README.nl.md` aligned with `README.md` in structure and content; English stays canonical.
 - Put GitHub-only content (install badges, language hints, install-only links) between `<!-- ha-marketplace:exclude-start -->` and `<!-- ha-marketplace:exclude-end -->` in every README; the Marketplace already has an install button.
+- A section runs from a start marker to the next end marker, and to the end of the README without one: always close it. Markers inside code are text. To drop single list items without leaving a blank line (which makes the list loose), put the start marker at the end of the previous item and the end marker at the end of the last dropped item, as in the Documentation lists.
 - Use absolute URLs for links that must work in the Marketplace; relative links to other repository files do not resolve there. Relative links are only acceptable inside excluded sections.
 - `categories` in `manifest.json` is optional for custom integrations but the Marketplace catalog uses it. Keep it set.
 
