@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -47,11 +49,22 @@ else:
 _PERMIT_ID = "Z8K4M2Q7"
 
 
-async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("library_level", "detail"),
+    [(logging.WARNING, "brief"), (logging.DEBUG, "full")],
+)
+async def test_diagnostics_redacts_sensitive_data(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    library_level: int,
+    detail: str,
+) -> None:
     """Diagnostics should redact credentials and summarize runtime data.
 
-    Older entries stored the login code as permit ID, so it never appears.
+    Older entries stored the login code as permit ID, so it never appears. With the
+    library's debug logging on, the provider part holds every recent request.
     """
+    caplog.set_level(library_level, logger="pycityvisitorparking")
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
@@ -151,3 +164,4 @@ async def test_diagnostics_redacts_sensitive_data(hass: HomeAssistant) -> None:
         {"kind": "money", "unit": "EURO"},
     ]
     assert diagnostics["provider"] == provider_diagnostics
+    provider.diagnostics.assert_called_once_with(detail=detail)

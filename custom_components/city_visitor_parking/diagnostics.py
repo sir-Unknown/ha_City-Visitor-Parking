@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from homeassistant.components import diagnostics as diagnostics_util
@@ -19,6 +20,10 @@ if TYPE_CHECKING:
 # Older entries of some providers stored the login code as permit ID, so the permit ID
 # is treated as a credential.
 TO_REDACT: Final[list[str]] = [CONF_PASSWORD, CONF_PERMIT_ID, CONF_USERNAME]
+
+# The library logger listed in manifest.json: Home Assistant's "Enable debug logging"
+# switches it to debug, and the download then holds every recent request.
+_LIBRARY_LOGGER: Final = logging.getLogger("pycityvisitorparking")
 
 
 class _DiagnosticsModule(Protocol):
@@ -88,6 +93,9 @@ async def async_get_config_entry_diagnostics(
             ),
         },
         # Sanitized by the library; its shape follows the provider API, so it is
-        # passed on unchanged.
-        "provider": entry.runtime_data.provider.diagnostics(),
+        # passed on unchanged. With debug logging on it holds the latest requests
+        # one by one instead of one entry per request.
+        "provider": entry.runtime_data.provider.diagnostics(
+            detail="full" if _LIBRARY_LOGGER.isEnabledFor(logging.DEBUG) else "brief"
+        ),
     }
