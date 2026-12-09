@@ -681,7 +681,7 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         translations = await async_get_translations(
             self.hass, self.hass.config.language, "common", [DOMAIN]
         )
-        prefix = f"component.{DOMAIN}.common.parking_area_schedule."
+        prefix = f"component.{DOMAIN}.common.parking_area_schedule_"
         day_names = [translations[f"{prefix}{day}"] for day in WEEKDAY_KEYS]
         no_paid_hours = translations[f"{prefix}no_paid_hours"]
         now = dt_util.now()

@@ -72,16 +72,14 @@
     }
   },
   "common": {
-    "parking_area_schedule": {
-      "mon": "ma",
-      "tue": "di",
-      "wed": "wo",
-      "thu": "do",
-      "fri": "vr",
-      "sat": "za",
-      "sun": "zo",
-      "no_paid_hours": "Geen betaaltijden deze week"
-    }
+    "parking_area_schedule_mon": "ma",
+    "parking_area_schedule_tue": "di",
+    "parking_area_schedule_wed": "wo",
+    "parking_area_schedule_thu": "do",
+    "parking_area_schedule_fri": "vr",
+    "parking_area_schedule_sat": "za",
+    "parking_area_schedule_sun": "zo",
+    "parking_area_schedule_no_paid_hours": "Geen betaaltijden deze week"
   },
   "options": {
     "step": {
