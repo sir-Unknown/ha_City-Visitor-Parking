@@ -71,6 +71,18 @@
       "unknown": "Onverwachte fout. Probeer het later opnieuw."
     }
   },
+  "common": {
+    "parking_area_schedule": {
+      "mon": "ma",
+      "tue": "di",
+      "wed": "wo",
+      "thu": "do",
+      "fri": "vr",
+      "sat": "za",
+      "sun": "zo",
+      "no_paid_hours": "Geen betaaltijden deze week"
+    }
+  },
   "options": {
     "step": {
       "init": {

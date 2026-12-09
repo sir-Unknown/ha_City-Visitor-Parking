@@ -145,6 +145,56 @@ def windows_for_today(
     return windows
 
 
+def format_paid_week(
+    paid_hours: Sequence[TimeRange], now: datetime, day_names: Sequence[str]
+) -> str:
+    """Describe the next seven local days of provider hours, from Monday to Sunday."""
+    local_now = dt_util.as_local(now)
+    week: list[list[tuple[int, int]]] = [[] for _ in range(7)]
+    for offset in range(7):
+        day = local_now + timedelta(days=offset)
+        windows: list[tuple[int, int]] = []
+        for block in windows_for_today(paid_hours, {}, day):
+            start_local = dt_util.as_local(block.start)
+            end_local = dt_util.as_local(block.end)
+            start = start_local.hour * 60 + start_local.minute
+            end = (
+                end_local.hour * 60 + end_local.minute
+                if end_local.date() == day.date()
+                else 24 * 60
+            )
+            windows.append((start, end))
+        joined = week[day.weekday()]
+        for start, end in sorted(windows):
+            if joined and start <= joined[-1][1]:
+                joined[-1] = (joined[-1][0], max(end, joined[-1][1]))
+            else:
+                joined.append((start, end))
+
+    labels: list[str] = []
+    first = 0
+    for last, windows in enumerate(week):
+        if last + 1 < len(week) and week[last + 1] == windows:
+            continue
+        if windows:
+            label = (
+                day_names[first]
+                if first == last
+                else f"{day_names[first]}-{day_names[last]}"
+            )
+            ranges = ", ".join(
+                f"{_clock(start)}-{_clock(end)}" for start, end in windows
+            )
+            labels.append(f"{label} {ranges}")
+        first = last + 1
+    return "; ".join(labels)
+
+
+def _clock(minutes: int) -> str:
+    """Format local minutes, allowing 24:00 at the end of a day."""
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
 def _as_time(value: object) -> time | None:
     """Convert a stored override value into a time object."""
     if isinstance(value, time):

@@ -287,9 +287,9 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         normalized_reservations = normalize_reservations(reservations)
         normalized_favorites = _normalize_favorites(favorites)
         now = dt_util.utcnow()
+        provider_areas = _normalize_parking_areas(targets, options, now)
         parking_areas = _order_default_parking_area_first(
-            _normalize_parking_areas(targets, options, now),
-            options.get(CONF_DEFAULT_PARKING_AREA),
+            provider_areas, options.get(CONF_DEFAULT_PARKING_AREA)
         )
         if reservation_target_paid_hours_only(self._provider):
             normalized_reservations = _apply_remembered_parking_areas(
@@ -325,6 +325,9 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
             parking_area_free_input=bool(parking_areas)
             and getattr(self._provider, "reservation_target_selection", None)
             == RESERVATION_TARGET_SELECTION_FREE_INPUT,
+            provider_default_parking_area_id=provider_areas[0].parking_area_id
+            if provider_areas
+            else None,
         )
 
         next_interval = self._compute_next_interval(data, now)
