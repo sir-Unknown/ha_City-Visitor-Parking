@@ -9,6 +9,7 @@ from homeassistant.components import diagnostics as diagnostics_util
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 
 from .const import CONF_AUTO_END, CONF_OPERATING_TIME_OVERRIDES, CONF_PERMIT_ID
+from .helpers import reservation_target_paid_hours_only
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -82,6 +83,11 @@ async def async_get_config_entry_diagnostics(
                 }
                 for parking_area in data.parking_areas
             ],
+            # True: parking areas only choose the paid hours, and a reservation's
+            # parking area is the one chosen when this entry started it.
+            "parking_areas_paid_hours_only": reservation_target_paid_hours_only(
+                entry.runtime_data.provider
+            ),
             "reservation_parking_area_ids": [
                 reservation.parking_area_id for reservation in data.active_reservations
             ],

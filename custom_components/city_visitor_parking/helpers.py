@@ -50,6 +50,16 @@ def normalize_parking_area_ids(value: object) -> list[str]:
     return parking_area_ids
 
 
+def reservation_target_paid_hours_only(provider: object) -> bool:
+    """Return whether the provider's parking areas only choose which paid hours apply.
+
+    Such a provider does not book a reservation in a parking area, so it never
+    reports one for a reservation. Library versions without the capability lack
+    the attribute, which means False.
+    """
+    return getattr(provider, "reservation_target_paid_hours_only", False) is True
+
+
 def get_attr(obj: object, name: str) -> object | None:
     """Return attribute or mapping value for name."""
     if isinstance(obj, Mapping):

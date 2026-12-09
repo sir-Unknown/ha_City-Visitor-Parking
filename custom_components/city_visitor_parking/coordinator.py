@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
@@ -50,7 +51,11 @@ from .const import (
     TRANSITION_BUFFER,
     TRANSITION_LOOKAHEAD,
 )
-from .helpers import get_attr, normalize_parking_area_ids
+from .helpers import (
+    get_attr,
+    normalize_parking_area_ids,
+    reservation_target_paid_hours_only,
+)
 from .models import (
     AutoEndState,
     Balance,
@@ -156,6 +161,9 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         self._provider: ProviderProtocol = provider
         self._permit_id: str = permit_id
         self._auto_end_state: AutoEndState = auto_end_state
+        # Parking area per reservation ID chosen when the entry started it, shared with
+        # the entry's runtime data; see ``_apply_remembered_parking_areas``.
+        self.reservation_parking_areas: dict[str, str] = {}
         self._unavailable_logged: bool = False
         self._entry: ConfigEntry = config_entry
         self._last_relogin: datetime | None = None
@@ -172,6 +180,9 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         favorite_parking_area_ids = normalize_parking_area_ids(
             options.get(CONF_FAVORITE_PARKING_AREAS)
         )
+        # Choices recorded while the fetch runs are kept until the next refresh, even
+        # when this fetch does not list their reservation yet.
+        prunable_reservation_ids = set(self.reservation_parking_areas)
         try:
             _LOGGER.debug(
                 "Fetching permit, reservations, and favorites for %s (permit %s)",
@@ -276,11 +287,18 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         normalized_reservations = normalize_reservations(reservations)
         normalized_favorites = _normalize_favorites(favorites)
         now = dt_util.utcnow()
-        active_reservations = _active_reservations(normalized_reservations, now)
         parking_areas = _order_default_parking_area_first(
             _normalize_parking_areas(targets, options, now),
             options.get(CONF_DEFAULT_PARKING_AREA),
         )
+        if reservation_target_paid_hours_only(self._provider):
+            normalized_reservations = _apply_remembered_parking_areas(
+                normalized_reservations,
+                self.reservation_parking_areas,
+                prunable_reservation_ids,
+                parking_areas,
+            )
+        active_reservations = _active_reservations(normalized_reservations, now)
         # The permit-level windows (sensors, status, auto-end fallback) follow the
         # default parking area: the user's choice from the options, else the provider's.
         paid_hours = (
@@ -686,6 +704,39 @@ def _order_default_parking_area_first(
         if parking_area.parking_area_id == default_parking_area_id:
             return [parking_area, *parking_areas[:index], *parking_areas[index + 1 :]]
     return parking_areas
+
+
+def _apply_remembered_parking_areas(
+    reservations: list[Reservation],
+    remembered: dict[str, str],
+    prunable_reservation_ids: set[str],
+    parking_areas: list[ParkingArea],
+) -> list[Reservation]:
+    """Give reservations without a parking area the one chosen when they started.
+
+    For a provider whose parking areas only choose the paid hours, the provider never
+    reports a reservation's parking area, so the one chosen when this entry started
+    the reservation is used. Reservations started elsewhere or before a restart get
+    the default parking area. Remembered choices of reservations that are gone are
+    dropped (``remembered`` is updated in place).
+    """
+    reservation_ids = {reservation.reservation_id for reservation in reservations}
+    for reservation_id in prunable_reservation_ids - reservation_ids:
+        remembered.pop(reservation_id, None)
+    default_parking_area_id = (
+        parking_areas[0].parking_area_id if parking_areas else None
+    )
+    return [
+        reservation
+        if reservation.parking_area_id is not None
+        else replace(
+            reservation,
+            parking_area_id=remembered.get(
+                reservation.reservation_id, default_parking_area_id
+            ),
+        )
+        for reservation in reservations
+    ]
 
 
 def _normalize_balances(permit: Permit) -> tuple[Balance, ...]:

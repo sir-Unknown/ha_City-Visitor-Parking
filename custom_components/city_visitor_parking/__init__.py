@@ -367,6 +367,8 @@ async def async_setup_entry(
         favorite_parking_areas=normalize_parking_area_ids(
             entry.options.get(CONF_FAVORITE_PARKING_AREAS)
         ),
+        # The same dict the coordinator applies; services record new choices in it.
+        reservation_parking_areas=coordinator.reservation_parking_areas,
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

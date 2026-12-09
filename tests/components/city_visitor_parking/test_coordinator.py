@@ -320,6 +320,154 @@ async def test_auto_end_judges_each_reservation_by_its_own_parking_area(
     assert ended == ["in-630"]
 
 
+def _unplaced_reservation(reservation_id: str, now: datetime) -> dict[str, str]:
+    """Return an active library reservation without a parking area."""
+    return {
+        "id": reservation_id,
+        "start_time": (now - timedelta(hours=1)).isoformat(),
+        "end_time": (now + timedelta(hours=1)).isoformat(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_ended"),
+    [({}, []), ({CONF_DEFAULT_PARKING_AREA: "630"}, ["unplaced"])],
+)
+async def test_auto_end_judges_an_unplaced_reservation_by_the_default_parking_area(
+    hass: HomeAssistant, options: dict[str, object], expected_ended: list[str]
+) -> None:
+    """A listed-areas reservation without a parking area follows the default area.
+
+    Parking area 10 is paid at 10:00 and 630 is free.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"permit_id": "permit", CONF_PROVIDER_ID: "p", CONF_MUNICIPALITY: "M"},
+        options={CONF_AUTO_END: True, **options},
+    )
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    provider.reservation_target_selection = "list"
+    permit, targets = _parking_area_targets(now)
+    provider.fetch_all.return_value = (
+        permit,
+        [_unplaced_reservation("unplaced", now)],
+        [],
+        targets,
+    )
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    assert coordinator.data.active_reservations[0].parking_area_id is None
+    ended = [call.args[0] for call in provider.end_reservation.await_args_list]
+    assert ended == expected_ended
+
+
+@pytest.mark.parametrize(
+    ("paid_hours_only", "expected_parking_areas", "expected_remembered", "ended"),
+    [
+        (
+            True,
+            {"started-here": "630", "started-elsewhere": "10"},
+            {"started-here": "630"},
+            ["started-here"],
+        ),
+        (
+            False,
+            {"started-here": None, "started-elsewhere": None},
+            {"started-here": "630", "gone": "10"},
+            [],
+        ),
+    ],
+)
+async def test_paid_hours_only_reservations_use_the_remembered_parking_area(
+    hass: HomeAssistant,
+    *,
+    paid_hours_only: bool,
+    expected_parking_areas: dict[str, str | None],
+    expected_remembered: dict[str, str],
+    ended: list[str],
+) -> None:
+    """A remembered parking area applies; others get the default; gone ones drop.
+
+    Only providers whose parking areas only choose the paid hours use the remembered
+    parking areas. Parking area 10, the default, is paid at 10:00 and 630 is free.
+    """
+    entry = _create_entry(auto_end=True)
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    provider.reservation_target_selection = "list"
+    provider.reservation_target_paid_hours_only = paid_hours_only
+    permit, targets = _parking_area_targets(now)
+    provider.fetch_all.return_value = (
+        permit,
+        [
+            _unplaced_reservation("started-here", now),
+            _unplaced_reservation("started-elsewhere", now),
+        ],
+        [],
+        targets,
+    )
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+    coordinator.reservation_parking_areas.update({"started-here": "630", "gone": "10"})
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    assert {
+        reservation.reservation_id: reservation.parking_area_id
+        for reservation in coordinator.data.active_reservations
+    } == expected_parking_areas
+    assert coordinator.reservation_parking_areas == expected_remembered
+    assert [call.args[0] for call in provider.end_reservation.await_args_list] == ended
+
+
+async def test_parking_area_remembered_during_a_fetch_is_kept(
+    hass: HomeAssistant,
+) -> None:
+    """A reservation started while a refresh fetches is not dropped by that refresh."""
+    entry = _create_entry(auto_end=False)
+    entry.add_to_hass(hass)
+    now = datetime(2025, 1, 6, 10, 0, tzinfo=UTC)
+    provider = AsyncMock()
+    provider.reservation_target_paid_hours_only = True
+    permit, targets = _parking_area_targets(now)
+    coordinator = CityVisitorParkingCoordinator(
+        hass,
+        provider=provider,
+        config_entry=entry,
+        permit_id="permit",
+        auto_end_state=AutoEndState(),
+    )
+
+    async def fetch_all(**_: object) -> tuple[object, ...]:
+        coordinator.reservation_parking_areas["started-now"] = "630"
+        return permit, [], [], targets
+
+    provider.fetch_all.side_effect = fetch_all
+
+    with freeze_time(now):
+        await coordinator.async_refresh()
+
+    assert coordinator.reservation_parking_areas == {"started-now": "630"}
+
+
 async def test_auto_end_leaves_a_reservation_in_an_unlisted_parking_area(
     hass: HomeAssistant,
 ) -> None:
