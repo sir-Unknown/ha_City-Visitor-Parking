@@ -1085,7 +1085,7 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pycityvisitorparking", specifier = "==0.7.2" }]
+requires-dist = [{ name = "pycityvisitorparking", specifier = "==0.7.3b1" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2120,14 +2120,14 @@ wheels = [
 
 [[package]]
 name = "pycityvisitorparking"
-version = "0.7.2"
+version = "0.7.3b1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/17/910f450f7f1aa7ee71b891392e7ee9cf6154544f2213bea4a70252f462ad/pycityvisitorparking-0.7.2.tar.gz", hash = "sha256:6ed87fdde2f3c3428c08089930e186c8a134c25c9bac80f96a2709862bf11627", size = 174111, upload-time = "2026-12-08T22:31:54.611Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/88/7f/a907b1faec37d4f2220c3e48ba027ad3f06b9464e8ed655916e25cbe7d98/pycityvisitorparking-0.7.3b1.tar.gz", hash = "sha256:8ea03d5ed5c600d2070e9c03ac24c4f0c89c3dba93aabea2267eb589c91ae2d5", size = 178898, upload-time = "2026-12-09T08:29:52.691Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/58/be6fb7328a292be87c4a3bb34e17933b654abb6dddf27663f8e02ec2ba48/pycityvisitorparking-0.7.2-py3-none-any.whl", hash = "sha256:3b43f3a2b91b83cfab900b89d3444af7d571cfabc5bc768e026dd63ae301c98e", size = 172195, upload-time = "2026-12-08T22:31:53.041Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/41/efe9c77876b31a6a29840660990cc5247099ce437e2a4abd7deb24750e2a/pycityvisitorparking-0.7.3b1-py3-none-any.whl", hash = "sha256:841da955d742dec8cce74522d7b2c7df648f334bd6fd672d4f420f8d3b495434", size = 177328, upload-time = "2026-12-09T08:29:51.424Z" },
 ]
 
 [[package]]
