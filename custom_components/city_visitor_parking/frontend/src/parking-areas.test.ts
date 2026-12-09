@@ -60,6 +60,21 @@ describe("card parking area resolution", () => {
     expect(resolve("999")).toBe("10");
   });
 
+  it("uses the listed card default unless this reservation has its own area", () => {
+    expect(resolveCardParkingArea(parkingAreas, null, "630")).toBe(
+      PARKING_AREA_630,
+    );
+    expect(resolveCardParkingArea(parkingAreas, "632", "630")).toBe(
+      PARKING_AREA_632,
+    );
+    expect(resolveCardParkingArea(parkingAreas, "999", "630")).toBe(
+      PARKING_AREA_630,
+    );
+    expect(resolveCardParkingArea(parkingAreas, null, "missing")).toBe(
+      PARKING_AREA_10,
+    );
+  });
+
   it("returns no parking area for permits without parking areas", () => {
     expect(resolveCardParkingArea([], "630")).toBeNull();
   });
@@ -95,6 +110,14 @@ describe("free parking area input", () => {
     expect(resolveCardParkingAreaId(parkingAreas, "2222", false)).toBe("10");
     expect(resolveCardParkingAreaId(parkingAreas, "", true)).toBe("10");
     expect(resolveCardParkingAreaId([], "2222", true)).toBeNull();
+  });
+
+  it("does not book a stale card default as a typed machine number", () => {
+    const areas = [PARKING_AREA_10, PARKING_AREA_630];
+    expect(resolveCardParkingAreaId(areas, null, true, "630")).toBe("630");
+    expect(resolveCardParkingAreaId(areas, "2222", true, "630")).toBe("2222");
+    expect(resolveCardParkingAreaId(areas, null, true, "999")).toBe("10");
+    expect(resolveCardParkingAreaId([], null, true, "630")).toBeNull();
   });
 });
 

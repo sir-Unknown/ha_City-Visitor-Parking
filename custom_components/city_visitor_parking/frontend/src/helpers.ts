@@ -251,19 +251,21 @@ export const offersParkingAreaChoice = (
   (freeInput && parkingAreas.length > 0);
 
 /**
- * Resolves the parking area the new-reservation card uses for a permit: the
- * user's pick in the card's parking area field, else the first parking area,
- * which is the default parking area from the integration options. A pick that
- * is not one of the permit's parking areas falls through to that default.
+ * Resolves the listed parking area: a valid session pick, then the card default,
+ * then the integration default (first in the list).
  */
 export const resolveCardParkingArea = (
   parkingAreas: readonly ParkingAreaStatus[],
   pickedParkingAreaId: string | null | undefined,
+  cardDefaultId?: string | null,
 ): ParkingAreaStatus | null =>
   (pickedParkingAreaId
     ? parkingAreas.find(
         (parkingArea) => parkingArea.parking_area_id === pickedParkingAreaId,
       )
+    : undefined) ??
+  (cardDefaultId
+    ? parkingAreas.find((area) => area.parking_area_id === cardDefaultId)
     : undefined) ??
   parkingAreas[0] ??
   null;
@@ -277,10 +279,14 @@ export const resolveCardParkingAreaId = (
   parkingAreas: readonly ParkingAreaStatus[],
   pickedParkingAreaId: string | null | undefined,
   freeInput: boolean,
+  cardDefaultId?: string | null,
 ): string | null => {
   const picked = nonEmptyString(pickedParkingAreaId?.trim());
   if (picked && freeInput && parkingAreas.length > 0) return picked;
-  return resolveCardParkingArea(parkingAreas, picked)?.parking_area_id ?? null;
+  return (
+    resolveCardParkingArea(parkingAreas, picked, cardDefaultId)
+      ?.parking_area_id ?? null
+  );
 };
 
 /**
@@ -315,22 +321,22 @@ export const fetchReservations = async (
   return "response" in result ? result.response : result;
 };
 
-/** Returns whether a permit offers a parking area choice, from the status websocket; false on failure. */
-export const fetchPermitParkingAreaChoice = async (
+/** Loads the available parking areas for the editor; an unavailable permit has no choices. */
+export const fetchPermitParkingAreas = async (
   hass: HomeAssistant,
   entryId: string,
-): Promise<boolean> => {
+): Promise<{ areas: ParkingAreaStatus[]; freeInput: boolean }> => {
   try {
     const payload = await hass.callWS<PaidParkingStatusResponse>({
       type: WS_GET_STATUS,
       config_entry_id: entryId,
     });
-    return offersParkingAreaChoice(
-      normalizeParkingAreas(payload),
-      parkingAreaFreeInput(payload),
-    );
+    return {
+      areas: normalizeParkingAreas(payload),
+      freeInput: payload?.parking_area_free_input === true,
+    };
   } catch {
-    return false;
+    return { areas: [], freeInput: false };
   }
 };
 

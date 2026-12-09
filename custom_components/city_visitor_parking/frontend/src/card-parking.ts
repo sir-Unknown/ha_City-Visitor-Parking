@@ -2,7 +2,6 @@
 import { css, html, nothing, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type {
-  BalanceKind,
   BalancePayload,
   DeviceEntry,
   FavoriteItem,
@@ -11,6 +10,7 @@ import type {
   PaidParkingStatus,
   PaidParkingStatusResponse,
   ParkingAreaStatus,
+  ParkingCardEditorConfig,
   ServiceCallResult,
   StartReservationResponse,
 } from "./types";
@@ -76,19 +76,7 @@ const STATUS_THROTTLE_MS = 60000;
 // The coordinator already polls at 5–30 min; no need to fetch more often than that.
 const STATUS_REFRESH_MS = 300000;
 
-type CardConfig = {
-  type: string;
-  title?: string;
-  icon?: string;
-  show_name?: boolean;
-  show_favorites?: boolean;
-  show_start_time?: boolean;
-  show_end_time?: boolean;
-  default_license_plate?: string;
-  config_entry_id?: string;
-  show_parking_area?: boolean;
-  /** Balance kinds shown in the card; all kinds when unset. */
-  balances?: BalanceKind[];
+type CardConfig = ParkingCardEditorConfig & {
   device_id?: string;
 };
 type FavoriteActionState = {
@@ -252,6 +240,10 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       throw new Error(this._localize("message.invalid_config"));
     }
     const priorEntryId = this._getActiveEntryId();
+    const priorAreaId = priorEntryId
+      ? this._resolveParkingAreaId(priorEntryId)
+      : null;
+    const priorCardDefault = this._config?.default_parking_area_id;
     const priorShowName = this._config?.show_name ?? true;
     const priorShowFavorites = this._config?.show_favorites ?? true;
     this._config = {
@@ -278,7 +270,12 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     if (getConfigEntryId(this._config)) {
       this._selectedEntryId = null;
     }
-    const entryChanged = this._getActiveEntryId() !== priorEntryId;
+    const entryId = this._getActiveEntryId();
+    const entryChanged = entryId !== priorEntryId;
+    if (entryId && priorCardDefault !== config.default_parking_area_id) {
+      this._selectedParkingAreaIdByEntryId.delete(entryId);
+      this._parkingAreaErrorByEntryId.delete(entryId);
+    }
     if (this._config.device_id) {
       this._deviceId = this._config.device_id;
       this._deviceEntryId = getConfigEntryId(this._config) || priorEntryId;
@@ -286,7 +283,10 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     } else if (entryChanged) {
       this._resetDeviceState();
     }
-    this._syncEntryState(true);
+    this._syncEntryState(
+      true,
+      Boolean(entryId && priorAreaId !== this._resolveParkingAreaId(entryId)),
+    );
   }
 
   set hass(hass: HomeAssistant) {
@@ -484,12 +484,14 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     const inFlight = this._paidParkingStatusInFlightByEntryId.get(entryId);
     if (inFlight) return inFlight;
     const loadPromise = (async () => {
+      let areaChanged = false;
       let status: PaidParkingStatus;
       try {
         const payload = await hass.callWS<PaidParkingStatusResponse>({
           type: WS_GET_STATUS,
           config_entry_id: entryId,
         });
+        const priorAreaId = this._resolveParkingAreaId(entryId);
         status = normalizePaidParkingStatus(payload);
         this._parkingAreasByEntryId.set(
           entryId,
@@ -499,6 +501,10 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
           entryId,
           parkingAreaFreeInput(payload),
         );
+        areaChanged =
+          (priorAreaId !== null ||
+            this._configuredParkingAreaId(entryId) !== null) &&
+          priorAreaId !== this._resolveParkingAreaId(entryId);
       } catch {
         status = EMPTY_PAID_PARKING_STATUS;
       }
@@ -508,7 +514,7 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
           this,
           this._getEffectivePaidParkingStatus(entryId),
         );
-        this._applyPendingPermitDefaults(entryId);
+        this._applyPendingPermitDefaults(entryId, areaChanged);
         // Keep the window of a typed parking area current too.
         const picked = this._pickedParkingAreaId(entryId);
         const typed = this._typedParkingAreaByEntryId.get(entryId);
@@ -659,7 +665,7 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       !hasLicense ||
       plateAlreadyActive ||
       this._startInFlight ||
-      this._typedParkingAreaPending(activeEntryId);
+      this._parkingAreaPending(activeEntryId);
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const minDateTime = formatDateTimeLocal(todayStart);
@@ -991,12 +997,15 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     }
   }
 
-  /** Whether the picked typed parking area's times are still loading. */
-  _typedParkingAreaPending(entryId: string | null): boolean {
+  /** Wait for a typed pick or the first area list needed to resolve a card default. */
+  _parkingAreaPending(entryId: string | null): boolean {
     if (!entryId) return false;
     const pending = this._typedParkingAreaLookupByEntryId.get(entryId);
     return (
-      pending !== undefined && pending === this._pickedParkingAreaId(entryId)
+      (pending !== undefined &&
+        pending === this._pickedParkingAreaId(entryId)) ||
+      (this._configuredParkingAreaId(entryId) !== null &&
+        !this._parkingAreasByEntryId.has(entryId))
     );
   }
 
@@ -1014,12 +1023,16 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     const parkingAreas = this._parkingAreasByEntryId.get(entryId) ?? [];
     const picked = this._pickedParkingAreaId(entryId);
     const typed = this._typedParkingAreaByEntryId.get(entryId);
-    return resolveCardParkingArea(
-      typed && typed.parking_area_id === picked
-        ? [...parkingAreas, typed]
-        : parkingAreas,
+    const listed = resolveCardParkingArea(
+      parkingAreas,
       picked,
+      this._configuredParkingAreaId(entryId),
     );
+    return typed &&
+      typed.parking_area_id === picked &&
+      listed?.parking_area_id !== picked
+      ? typed
+      : listed;
   }
 
   /** Parking area ID the card books in for an entry, including a typed free input ID. */
@@ -1028,11 +1041,19 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       this._parkingAreasByEntryId.get(entryId) ?? [],
       this._pickedParkingAreaId(entryId),
       this._parkingAreaFreeInputByEntryId.get(entryId) === true,
+      this._configuredParkingAreaId(entryId),
     );
   }
 
+  _configuredParkingAreaId(entryId: string): string | null {
+    // A card default belongs to its configured permit, not any other permit.
+    return getConfigEntryId(this._config) === entryId
+      ? this._config?.default_parking_area_id || null
+      : null;
+  }
+
   _pickedParkingAreaId(entryId: string): string | null {
-    // With the field hidden there is nothing to pick: the default applies.
+    // The card default still applies with the picker hidden; a session pick does not.
     return this._config?.show_parking_area !== false
       ? (this._selectedParkingAreaIdByEntryId.get(entryId) ?? null)
       : null;
@@ -1154,15 +1175,21 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     if (hadValues) this._requestRender();
   }
 
-  _syncEntryState(forceSetupRefresh: boolean): void {
+  _syncEntryState(forceSetupRefresh: boolean, forceDefaults = false): void {
     const entryId = this._getActiveEntryId();
     applyPaidParkingStatus(
       this,
       entryId ? this._getEffectivePaidParkingStatus(entryId) : null,
     );
-    this._applyStatusDefaultsToForm(false);
+    this._applyStatusDefaultsToForm(forceDefaults);
     if (getConfigEntryId(this._config) && entryId) {
-      setPendingPermitDefaults(this, entryId);
+      setPendingPermitDefaults(
+        this,
+        entryId,
+        forceDefaults ||
+          (this._pendingPermitDefaultsEntryId === entryId &&
+            this._pendingPermitDefaultsForce),
+      );
     }
     this._requestRender();
     this._ensureDeviceId();
@@ -1222,9 +1249,11 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     this._favoritesByValue = byValue;
   }
 
-  _applyPendingPermitDefaults(entryId: string): void {
-    if (this._pendingPermitDefaultsEntryId !== entryId) return;
-    this._applyStatusDefaultsToForm(this._pendingPermitDefaultsForce);
+  _applyPendingPermitDefaults(entryId: string, areaChanged: boolean): void {
+    if (!areaChanged && this._pendingPermitDefaultsEntryId !== entryId) return;
+    this._applyStatusDefaultsToForm(
+      areaChanged || this._pendingPermitDefaultsForce,
+    );
     setPendingPermitDefaults(this, null, false);
   }
 
@@ -1331,9 +1360,8 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       return;
     }
     if (this._startInFlight) return;
-    // The form still holds the previous parking area's times until a typed one
-    // has loaded; starting now would book those times.
-    if (this._typedParkingAreaPending(this._getActiveEntryId())) return;
+    // Wait until the selected or configured area's times have been resolved.
+    if (this._parkingAreaPending(this._getActiveEntryId())) return;
     this._startInFlight = true;
     this._requestRender();
     const license = this._getInputValue("licensePlate").trim();
