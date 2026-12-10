@@ -12,7 +12,7 @@
 #
 # Responsibility split:
 #   - This workflow sets and validates PR labels.
-#   - release-drafter.yml consumes those labels for release notes only.
+#   - The category labels group pull requests; no workflow turns them into release notes.
 #   - release.yml builds assets for release drafts before publication.
 name: PR labeling
 
@@ -93,7 +93,7 @@ jobs:
 
           # Dependabot PR titles do not follow this repository's conventional
           # title format, but they still need a release category label so the
-          # verification step and Release Drafter stay green.
+          # verification step stays green.
           if [ -z "$LABEL" ] && [ "$PR_AUTHOR" = "dependabot[bot]" -o "$PR_AUTHOR" = "app/dependabot" ]; then
             case "$PR_TITLE" in
               "Bump "*|"bump "*) LABEL="dependencies" ;;
