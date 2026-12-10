@@ -10,7 +10,7 @@
 #
 # Responsibility split:
 #   - pr-labeling.yml manages PR labels.
-#   - release-drafter.yml prepares release drafts and notes.
+#   - Release notes are written by hand from .github/release-notes.md.
 #   - This workflow packages drafts; it does not publish releases.
 #
 # Note: the release environment must require manual approval (required

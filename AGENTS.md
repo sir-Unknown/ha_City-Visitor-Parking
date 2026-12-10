@@ -19,7 +19,7 @@ Treat this repository as four connected surfaces that must stay aligned:
 - Python Home Assistant integration code in `custom_components/city_visitor_parking/`
 - A custom frontend bundle in `custom_components/city_visitor_parking/frontend/`
 - A websocket API layer used by the frontend and tests
-- GitHub automation for validation, labeling, release drafting, dependency review, and release packaging
+- GitHub automation for validation, labeling, dependency review, and release packaging
 
 Changes in one surface often require follow-up updates in the others.
 
@@ -76,11 +76,16 @@ Progress is tracked in `custom_components/city_visitor_parking/quality_scale.yam
   - publish a GitHub Release, not just a tag
   - use a tag name matching the integration version, preferably `v1.2.3`
 
-Release automation and release notes MUST stay aligned with:
+Release automation and release notes MUST stay aligned with `.github/workflows/release.yml`. No workflow drafts releases: a release exists only when it is created by hand from a tag, so no second draft can appear on the same tag.
 
-- `.github/release-drafter.yml` (with shared base `release-drafter-base.yml`)
-- `.github/workflows/release-drafter.yml`
-- `.github/workflows/release.yml`
+### Release notes
+
+Write the notes of every release by hand. Stable releases start from `.github/release-notes.md`, pre-releases from `.github/prerelease-notes.md`. Keep the `PYCVP_VERSION_PLACEHOLDER` text of the stable template: `release.yml` replaces it with the library version of the build.
+
+```bash
+cp .github/release-notes.md notes.md   # fill it in
+gh release create vX.Y.Z --verify-tag --draft --title vX.Y.Z --notes-file notes.md
+```
 
 ### Build before publishing
 
@@ -127,7 +132,7 @@ Home Assistant shows the release body in its update dialog, right above the Upda
 - **Close** with what to keep disabled while testing and a short link where to report.
 - **Leave out:** tracebacks and exception names, branch names, pull request numbers other than the report link, library pins, and implementation detail. They belong in the pull request.
 - **No pins in the body:** a `**PyPI:**` or `**Commit:**` line is the build override described above, not information for testers.
-- **Stable releases:** the same applies to the Release Drafter header in `release-drafter-base.yml`.
+- **Stable releases:** the same applies to the notes of a stable release (`.github/release-notes.md`): the important-use block stays, the list says what the user notices.
 
 ### Pre-releases across both repositories
 
@@ -141,7 +146,7 @@ When a feature needs a library change:
 
 ## 6) CI requirements
 
-The repository currently relies on GitHub Actions workflows for validation, labeling, release drafting, dependency review, and release packaging. Treat these workflows as part of the product surface, not as incidental tooling.
+The repository currently relies on GitHub Actions workflows for validation, labeling, dependency review, and release packaging. Treat these workflows as part of the product surface, not as incidental tooling.
 
 ### Required validation areas
 
@@ -158,7 +163,7 @@ The repository currently relies on GitHub Actions workflows for validation, labe
 
 - Python development and CI use `uv` with dependency groups from `pyproject.toml`.
 - Frontend development and CI use the bundle under `custom_components/city_visitor_parking/frontend/`.
-- Treat PR labeling, Release Drafter, dependency review, and release packaging workflows as part of the maintained repository surface.
+- Treat PR labeling, dependency review, and release packaging workflows as part of the maintained repository surface.
 - The `Validate` workflow runs on pushes to `main`, on pushed tags, and on all pull requests. `release.yml` requires a successful `Validate` run on the release commit; for a pre-release that is the run on its tag.
 
 ## 7) Hard rules
@@ -468,11 +473,11 @@ Minimum expected coverage includes:
 
 If a backend change affects frontend payloads, websocket responses, config entry exposure, or translations used by the frontend, add or update the corresponding tests.
 
-## 19) PR, labeling, and release-drafter conventions
+## 19) PR and labeling conventions
 
 - Pull request titles MUST use a recognized conventional prefix.
-- PRs are expected to end up with exactly one release category label used by PR labeling and Release Drafter.
-- Keep `.github/workflows/pr-labeling.yml`, `.github/release-drafter.yml`, and `.github/workflows/release-drafter.yml` aligned with real title and label conventions.
+- PRs are expected to end up with exactly one release category label set by PR labeling.
+- Keep `.github/workflows/pr-labeling.yml` aligned with real title and label conventions.
 - If a workflow change alters categorization behavior, update the documentation and PR expectations with it.
 
 ## 20) Documentation
@@ -483,7 +488,7 @@ Maintain these docs as part of the integration surface:
 - `README.nl.md`
 - `MIGRATION.md`
 - wiki pages when they are part of the maintained user or developer workflow
-- release-drafter and release-policy documentation when behavior changes
+- release-policy documentation when behavior changes
 
 README should cover:
 
