@@ -43,6 +43,8 @@ Met deze integratie kun je:
 - een parkeersessie starten, wijzigen en stoppen
 - snel een opgeslagen kenteken kiezen
 - het parkeergebied kiezen bij vergunningen voor meerdere parkeergebieden
+- per reserveringenkaart een eigen standaard parkeergebied instellen: kies in de kaartinstellingen eerst de vergunning en daarna onder **Standaardwaarden** de zone of parkeerautomaat
+- bij gemeenten waar het parkeergebied alleen bepaalt welke betaaltijden gelden: ook dan het parkeergebied per parkeersessie kiezen; Home Assistant onthoudt het parkeergebied van elke sessie die het start, en na een herstart geldt voor lopende sessies het standaardparkeergebied
 - favoriete parkeergebieden met hun betaaltijden bewaren, bij gemeenten waar je zelf een parkeergebied invult (**Instellingen** → **Apparaten & diensten** → **City Visitor Parking** → **Configureren**)
 - direct zien of parkeren betaald of gratis is
 - bezoekersparkeren automatiseren met je eigen automatiseringen en scripts

@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import aiohttp_client, selector
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 from pycityvisitorparking import (
@@ -55,12 +56,13 @@ from .helpers import (
     normalize_override_windows,
     normalize_parking_area_ids,
     parse_comma_separated,
+    reservation_target_paid_hours_only,
 )
 from .models import ProviderConfig
+from .time_windows import format_paid_week
 from .version import async_get_versions, build_log_block
 
 if TYPE_CHECKING:
-    from .models import ParkingArea
     from .runtime_data import CityVisitorParkingRuntimeData
 
 SECTION_OPERATING_TIMES: Final[str] = "operating_times"
@@ -559,13 +561,13 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
             )
             free_dates = _normalize_free_dates(cast("str", raw_free_dates), errors)
             if errors:
-                return self._show_form(user_input, errors)
+                return await self._async_show_form(user_input, errors)
             (
                 favorite_parking_areas,
                 favorite_errors,
             ) = await self._async_favorite_parking_areas(user_input)
             if favorite_errors:
-                return self._show_form(user_input, favorite_errors)
+                return await self._async_show_form(user_input, favorite_errors)
 
             options: dict[str, object] = {
                 CONF_AUTO_END: cast("bool", user_input[CONF_AUTO_END]),
@@ -585,7 +587,7 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                 options[CONF_DEFAULT_PARKING_AREA] = default_parking_area
             return self.async_create_entry(title="", data=options)
 
-        return self._show_form(user_input, errors)
+        return await self._async_show_form(user_input, errors)
 
     def _loaded_runtime(self) -> CityVisitorParkingRuntimeData | None:
         """Return the runtime data of the entry, or None while it is not loaded."""
@@ -632,7 +634,7 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         )
         known = {
             *stored,
-            *(parking_area_id for parking_area_id, _ in self._parking_area_choices()),
+            *(area.parking_area_id for area in runtime.coordinator.data.parking_areas),
         }
         for parking_area_id in favorite_parking_areas:
             if parking_area_id in known:
@@ -654,27 +656,49 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                 return favorite_parking_areas, {"base": "cannot_connect"}
         return favorite_parking_areas, {}
 
-    def _parking_area_choices(self) -> list[tuple[str, str]]:
-        """Return ``(parking_area_id, label)`` per parking area, or [] when unknown.
-
-        Parking areas come from the running coordinator, so they are only available
-        while the entry is loaded and has fetched data at least once. The label adds
-        the provider's description, such as the zone, to the name.
-        """
+    async def _async_parking_area_choices(self) -> list[selector.SelectOptionDict]:
+        """Return translated labels for the permit's selectable parking areas."""
         runtime = self._loaded_runtime()
-        data = getattr(getattr(runtime, "coordinator", None), "data", None)
-        parking_areas: Sequence[ParkingArea] = getattr(data, "parking_areas", ())
-        return [
-            (
-                parking_area.parking_area_id,
-                f"{parking_area.name} ({parking_area.description})"
-                if parking_area.description
-                else parking_area.name,
-            )
-            for parking_area in parking_areas
-        ]
+        if runtime is None:
+            return []
+        data = runtime.coordinator.data
+        if len(data.parking_areas) <= 1:
+            return []
 
-    def _show_form(
+        if not reservation_target_paid_hours_only(runtime.provider):
+            return [
+                selector.SelectOptionDict(
+                    value=area.parking_area_id,
+                    label=(
+                        f"{area.name} ({area.description})"
+                        if area.description
+                        else area.name
+                    ),
+                )
+                for area in data.parking_areas
+            ]
+
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "common", [DOMAIN]
+        )
+        prefix = f"component.{DOMAIN}.common.parking_area_schedule_"
+        day_names = [translations[f"{prefix}{day}"] for day in WEEKDAY_KEYS]
+        no_paid_hours = translations[f"{prefix}no_paid_hours"]
+        now = dt_util.now()
+        choices: list[selector.SelectOptionDict] = []
+        for area in data.parking_areas:
+            label = area.name
+            if area.parking_area_id != data.provider_default_parking_area_id:
+                summary = (
+                    format_paid_week(area.paid_hours, now, day_names) or no_paid_hours
+                )
+                label = f"{label} ({summary})"
+            choices.append(
+                selector.SelectOptionDict(value=area.parking_area_id, label=label)
+            )
+        return choices
+
+    async def _async_show_form(
         self, user_input: dict[str, object] | None, errors: dict[str, str]
     ) -> config_entries.ConfigFlowResult:
         """Show the options form."""
@@ -693,18 +717,19 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
             list(raw_free_weekdays) if isinstance(raw_free_weekdays, list) else []
         )
 
-        free_dates_default = str(self._config_entry.options.get(CONF_FREE_DATES, ""))
-        if user_input is not None:
-            free_dates_section = user_input.get(SECTION_FREE_DATES, {})
-            if isinstance(free_dates_section, Mapping):
-                raw = cast("Mapping[str, object]", free_dates_section).get(
-                    CONF_FREE_DATES
-                )
-                if isinstance(raw, str):
-                    free_dates_default = raw
+        if user_input is None:
+            free_dates_value = str(self._config_entry.options.get(CONF_FREE_DATES, ""))
+        else:
+            free_dates_section = user_input.get(SECTION_FREE_DATES)
+            raw = (
+                free_dates_section.get(CONF_FREE_DATES)
+                if isinstance(free_dates_section, Mapping)
+                else None
+            )
+            free_dates_value = raw if isinstance(raw, str) else ""
 
         expanded_times = _should_expand_overrides(overrides, free_weekdays, user_input)
-        expanded_free = bool(free_dates_default.strip())
+        expanded_free = bool(free_dates_value.strip())
 
         schema: dict[object, object] = {
             vol.Required(CONF_AUTO_END, default=defaults[CONF_AUTO_END]): cv.boolean,
@@ -724,11 +749,10 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                 )
             ] = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
 
-        parking_areas = self._parking_area_choices()
-        if len(parking_areas) > 1:
-            # Only a permit with several parking areas has a default worth choosing. The
-            # stored default may be gone from the permit; fall back to the first.
-            parking_area_ids = [parking_area_id for parking_area_id, _ in parking_areas]
+        parking_areas = await self._async_parking_area_choices()
+        if parking_areas:
+            # The stored default may be gone; fall back to the first known area.
+            parking_area_ids = [area["value"] for area in parking_areas]
             default_parking_area = self._config_entry.options.get(
                 CONF_DEFAULT_PARKING_AREA
             )
@@ -742,10 +766,7 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(CONF_DEFAULT_PARKING_AREA, default=default_parking_area)
             ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
-                    options=[
-                        selector.SelectOptionDict(value=parking_area_id, label=name)
-                        for parking_area_id, name in parking_areas
-                    ],
+                    options=parking_areas,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             )
@@ -756,9 +777,9 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         )
 
         free_dates_schema = {
-            vol.Optional(CONF_FREE_DATES, default=free_dates_default): (
-                selector.TextSelector(selector.TextSelectorConfig())
-            ),
+            vol.Optional(
+                CONF_FREE_DATES, description={"suggested_value": free_dates_value}
+            ): selector.TextSelector(selector.TextSelectorConfig()),
         }
         schema[vol.Required(SECTION_FREE_DATES)] = section(
             vol.Schema(free_dates_schema), {"collapsed": not expanded_free}
@@ -944,34 +965,31 @@ def _build_day_schema(
 ) -> dict[object, object]:
     """Build the schema for weekday override inputs."""
     day_schema: dict[object, object] = {}
-    section_input: Mapping[str, object] | None = None
-    if user_input is not None:
-        candidate = user_input.get(SECTION_OPERATING_TIMES, {})
-        if isinstance(candidate, Mapping):
-            section_input = cast("Mapping[str, object]", candidate)
+    section_input = (
+        user_input.get(SECTION_OPERATING_TIMES) if user_input is not None else None
+    )
 
     for day in WEEKDAY_KEYS:
         day_key = _day_windows_key(day)
         free_key = _day_free_key(day)
 
-        # Determine whether free parking is active for this day.
-        is_free = day in free_weekdays
-        if section_input is not None:
-            raw_free = section_input.get(free_key)
-            if isinstance(raw_free, bool):
-                is_free = raw_free
+        if user_input is None:
+            is_free = day in free_weekdays
+            windows = "" if is_free else _format_override_windows(overrides.get(day))
+        else:
+            if isinstance(section_input, Mapping):
+                is_free = section_input.get(free_key) is True
+                raw = section_input.get(day_key)
+            else:
+                is_free = False
+                raw = None
+            windows = raw if isinstance(raw, str) and not is_free else ""
 
-        day_schema[vol.Optional(free_key, default=is_free)] = selector.BooleanSelector()
-
-        # Build the time windows field; always shown, ignored on save when free.
-        default_windows = (
-            "" if is_free else _format_override_windows(overrides.get(day))
+        # HA drops empty inputs. Suggest stored values without filling omitted fields.
+        day_schema[vol.Optional(free_key, description={"suggested_value": is_free})] = (
+            selector.BooleanSelector()
         )
-        if section_input is not None and not is_free:
-            raw_value = section_input.get(day_key, default_windows)
-            if isinstance(raw_value, str):
-                default_windows = raw_value
-        day_schema[vol.Optional(day_key, default=default_windows)] = (
+        day_schema[vol.Optional(day_key, description={"suggested_value": windows})] = (
             selector.TextSelector(selector.TextSelectorConfig())
         )
 

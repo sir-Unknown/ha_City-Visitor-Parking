@@ -43,6 +43,8 @@ With this integration, you can:
 - start, update, and stop a parking session
 - quickly select a saved license plate
 - choose the parking area for permits that cover several parking areas
+- set a default parking area for each new-reservation card independently of the permit: select the permit in the card editor, then the zone or parking machine under **Defaults**
+- in municipalities where the parking area only decides which paid parking hours apply: choose it per parking session too; Home Assistant remembers the parking area of each session it starts, and after a restart the default parking area applies to running sessions
 - keep favorite parking areas, with their paid parking hours, for municipalities where you enter a parking area yourself (**Settings** → **Devices & services** → **City Visitor Parking** → **Configure**)
 - instantly see whether parking is paid or free
 - automate visitor parking with your own automations and scripts

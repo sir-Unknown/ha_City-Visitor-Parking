@@ -71,6 +71,16 @@
       "unknown": "Unexpected error. Try again later."
     }
   },
+  "common": {
+    "parking_area_schedule_mon": "Mon",
+    "parking_area_schedule_tue": "Tue",
+    "parking_area_schedule_wed": "Wed",
+    "parking_area_schedule_thu": "Thu",
+    "parking_area_schedule_fri": "Fri",
+    "parking_area_schedule_sat": "Sat",
+    "parking_area_schedule_sun": "Sun",
+    "parking_area_schedule_no_paid_hours": "No paid hours this week"
+  },
   "options": {
     "step": {
       "init": {

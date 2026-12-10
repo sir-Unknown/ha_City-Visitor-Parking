@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -37,3 +37,7 @@ class CityVisitorParkingRuntimeData:
     free_weekdays: list[str]
     # Favorite parking area IDs the coordinator fetches, to detect option changes.
     favorite_parking_areas: list[str]
+    # Parking area chosen per reservation ID when this entry started the reservation,
+    # for providers that never report it (their parking areas only choose the paid
+    # hours). Shared with the coordinator; lost on restart, when the default applies.
+    reservation_parking_areas: dict[str, str] = field(default_factory=dict)

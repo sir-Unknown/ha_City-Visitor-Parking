@@ -5,6 +5,7 @@ import type {
   HomeAssistant,
   LocalizeTarget,
   ParkingCardEditorConfig,
+  ParkingAreaStatus,
   SelectOption,
   FormSchema,
 } from "./types";
@@ -12,10 +13,16 @@ import {
   BALANCE_KINDS,
   DOMAIN,
   fetchPermitEntries,
-  fetchPermitParkingAreaChoice,
+  fetchPermitParkingAreas,
   isPermitEntryDisabled,
+  offersParkingAreaChoice,
 } from "./helpers";
-import { ensureTranslations, localize, getGlobalHass } from "./translations";
+import {
+  ensureTranslations,
+  localize,
+  getGlobalHass,
+  getHassLanguage,
+} from "./translations";
 import { BaseCardEditor, defineElementIfMissing } from "./base";
 
 type LocalizeFunc = (key: string, ...args: Array<string | number>) => string;
@@ -72,8 +79,17 @@ const buildBalanceKindOptions = (
 const buildCardEditorSchema = (
   cardTypeOptions: ReadonlyArray<readonly [string, string]>,
   balanceKindOptions: ReadonlyArray<{ value: string; label: string }>,
-  displayOptionsExpanded: boolean,
-  showParkingAreaToggle = false,
+  {
+    displayExpanded = false,
+    defaultsExpanded = false,
+    showParkingAreaToggle = false,
+    defaultParkingAreaOptions = [],
+  }: {
+    displayExpanded?: boolean;
+    defaultsExpanded?: boolean;
+    showParkingAreaToggle?: boolean;
+    defaultParkingAreaOptions?: ReadonlyArray<{ value: string; label: string }>;
+  } = {},
 ): CardEditorFormSchema => [
   {
     type: "select",
@@ -81,19 +97,46 @@ const buildCardEditorSchema = (
     default: "custom:city-visitor-parking-card",
     options: cardTypeOptions,
   },
-  { name: "title", selector: { text: {} }, required: false },
-  { name: "icon", selector: { icon: {} }, required: false },
+  {
+    name: "config_entry_id",
+    selector: { config_entry: { integration: DOMAIN } },
+    required: false,
+  },
+  {
+    type: "expandable",
+    name: "defaults",
+    expanded: defaultsExpanded,
+    flatten: true,
+    schema: [
+      ...(defaultParkingAreaOptions.length
+        ? [
+            {
+              name: "default_parking_area_id",
+              selector: {
+                select: {
+                  mode: "dropdown",
+                  options: defaultParkingAreaOptions,
+                },
+              },
+              required: false,
+            },
+          ]
+        : []),
+      {
+        name: "default_license_plate",
+        selector: { text: {} },
+        required: false,
+      },
+    ],
+  },
   {
     type: "expandable",
     name: "display_options",
-    expanded: displayOptionsExpanded,
+    expanded: displayExpanded,
     flatten: true,
     schema: [
-      {
-        name: "config_entry_id",
-        selector: { config_entry: { integration: DOMAIN } },
-        required: false,
-      },
+      { name: "title", selector: { text: {} }, required: false },
+      { name: "icon", selector: { icon: {} }, required: false },
       ...(showParkingAreaToggle
         ? [
             {
@@ -108,11 +151,6 @@ const buildCardEditorSchema = (
       { name: "show_start_time", selector: { boolean: {} }, default: true },
       { name: "show_end_time", selector: { boolean: {} }, default: true },
       {
-        name: "default_license_plate",
-        selector: { text: {} },
-        required: false,
-      },
-      {
         name: "balances",
         selector: {
           select: { multiple: true, mode: "list", options: balanceKindOptions },
@@ -125,45 +163,92 @@ const buildCardEditorSchema = (
 
 /** Lovelace editor element for configuring the new-reservation card. */
 export class CityVisitorParkingCardEditor extends BaseCardEditor<ParkingCardEditorConfig> {
-  // Whether each permit offers a parking area choice; false when a fetch failed.
-  private _parkingAreaChoiceByEntryId = new Map<string, boolean>();
+  private _parkingAreasByEntryId = new Map<
+    string,
+    { areas: ParkingAreaStatus[]; freeInput: boolean }
+  >();
   private _parkingAreasLoading = new Set<string>();
   // Enabled permits, loaded only while no permit is configured.
   private _permitIds: string[] | null = null;
   private _permitIdsLoading = false;
+  private _translationsLanguage: string | null = null;
 
   protected willUpdate(): void {
-    if (this.hass) this._ensureParkingAreas(this.hass as HomeAssistant);
+    if (!this.hass) return;
+    const hass = this.hass as HomeAssistant;
+    const language = getHassLanguage(hass) ?? navigator.language;
+    if (language !== this._translationsLanguage) {
+      this._translationsLanguage = language;
+      void ensureTranslations(hass).then(() => this.requestUpdate());
+    }
+    this._ensureParkingAreas(hass);
   }
 
   protected render(): TemplateResult {
     if (!this.hass) return html``;
     const localizeTarget = this.hass;
-    void ensureTranslations(localizeTarget);
     const { computeLabel, computeHelper } = buildFormHelpers(
       localizeTarget,
       "editor",
     );
     const cardTypeOptions = buildCardTypeOptions(localizeTarget, "editor");
-    const displayOptionsExpanded = Boolean(
-      this._config?.config_entry_id ||
+    const entryId = this._config?.config_entry_id;
+    const permit = entryId
+      ? this._parkingAreasByEntryId.get(entryId)
+      : undefined;
+    const defaultParkingAreaOptions =
+      permit && offersParkingAreaChoice(permit.areas, permit.freeInput)
+        ? [
+            {
+              value: "",
+              label: localize(
+                localizeTarget,
+                "editor.value.integration_default_parking_area",
+              ),
+            },
+            ...permit.areas.map((area) => ({
+              value: area.parking_area_id,
+              label: area.name || area.parking_area_id,
+            })),
+          ]
+        : [];
+    const selectedArea = this._config?.default_parking_area_id;
+    const displayExpanded = Boolean(
+      this._config?.title ||
+      this._config?.icon ||
       this._config?.show_parking_area === false ||
       this._config?.show_name === false ||
       this._config?.show_favorites === false ||
       this._config?.show_start_time === false ||
       this._config?.show_end_time === false ||
-      this._config?.default_license_plate ||
       this._config?.balances,
     );
     return html`
       <ha-form
         .hass=${this.hass}
-        .data=${{ balances: [...BALANCE_KINDS], ...this._config }}
+        .data=${{
+          balances: [...BALANCE_KINDS],
+          ...this._config,
+          ...(defaultParkingAreaOptions.length &&
+          !defaultParkingAreaOptions.some(
+            (option) => option.value === selectedArea,
+          )
+            ? { default_parking_area_id: "" }
+            : {}),
+        }}
         .schema=${buildCardEditorSchema(
           cardTypeOptions,
           buildBalanceKindOptions(localizeTarget, "editor"),
-          displayOptionsExpanded,
-          this._hasParkingAreaChoice(),
+          {
+            displayExpanded,
+            defaultsExpanded: Boolean(
+              selectedArea ||
+              defaultParkingAreaOptions.length ||
+              this._config?.default_license_plate,
+            ),
+            showParkingAreaToggle: this._hasParkingAreaChoice(),
+            defaultParkingAreaOptions,
+          },
         )}
         .computeLabel=${computeLabel}
         .computeHelper=${computeHelper}
@@ -183,6 +268,13 @@ export class CityVisitorParkingCardEditor extends BaseCardEditor<ParkingCardEdit
     if (BALANCE_KINDS.every((kind) => config.balances?.includes(kind))) {
       delete config.balances;
     }
+    if (
+      !config.config_entry_id ||
+      config.config_entry_id !== this._config?.config_entry_id ||
+      !config.default_parking_area_id
+    ) {
+      delete config.default_parking_area_id;
+    }
     super._handleValueChanged(
       new CustomEvent("value-changed", { detail: { value: config } }),
     );
@@ -195,9 +287,12 @@ export class CityVisitorParkingCardEditor extends BaseCardEditor<ParkingCardEdit
   private _hasParkingAreaChoice(): boolean {
     const entryId = this._config?.config_entry_id;
     const permitIds = entryId ? [entryId] : (this._permitIds ?? []);
-    return permitIds.some(
-      (id) => this._parkingAreaChoiceByEntryId.get(id) === true,
-    );
+    return permitIds.some((id) => {
+      const permit = this._parkingAreasByEntryId.get(id);
+      return permit
+        ? offersParkingAreaChoice(permit.areas, permit.freeInput)
+        : false;
+    });
   }
 
   /**
@@ -233,14 +328,14 @@ export class CityVisitorParkingCardEditor extends BaseCardEditor<ParkingCardEdit
 
   private _loadParkingAreas(hass: HomeAssistant, entryId: string): void {
     if (
-      this._parkingAreaChoiceByEntryId.has(entryId) ||
+      this._parkingAreasByEntryId.has(entryId) ||
       this._parkingAreasLoading.has(entryId)
     ) {
       return;
     }
     this._parkingAreasLoading.add(entryId);
-    void fetchPermitParkingAreaChoice(hass, entryId).then((hasChoice) => {
-      this._parkingAreaChoiceByEntryId.set(entryId, hasChoice);
+    void fetchPermitParkingAreas(hass, entryId).then((permit) => {
+      this._parkingAreasByEntryId.set(entryId, permit);
       this._parkingAreasLoading.delete(entryId);
       this.requestUpdate();
     });
@@ -287,6 +382,5 @@ export const getCardConfigForm = createConfigFormGetter(
     buildCardEditorSchema(
       cardTypeOptions,
       buildBalanceKindOptions(localizeTarget, "editor"),
-      false,
     ),
 );

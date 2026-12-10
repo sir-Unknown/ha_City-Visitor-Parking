@@ -41,7 +41,7 @@ from .const import (
     START_RESERVATION_RETRY_DELAYS,
 )
 from .coordinator import normalize_reservations
-from .helpers import normalize_plate
+from .helpers import normalize_plate, reservation_target_paid_hours_only
 from .models import Reservation
 from .payloads import (
     build_reservations_payload,
@@ -558,6 +558,26 @@ def _confirmed_reservation(
     )
 
 
+def _remember_parking_area(
+    runtime: CityVisitorParkingRuntimeData,
+    reservation: Reservation,
+    request: _StartRequest,
+) -> None:
+    """Remember the parking area of a reservation the provider will not report.
+
+    A provider whose parking areas only choose the paid hours never returns a
+    reservation's parking area, so the coordinator applies the one recorded here.
+    """
+    if (
+        request.parking_area_id is not None
+        and reservation.reservation_id
+        and reservation_target_paid_hours_only(runtime.provider)
+    ):
+        runtime.reservation_parking_areas[reservation.reservation_id] = (
+            request.parking_area_id
+        )
+
+
 async def _async_start_with_retry(
     call: ServiceCall,
     runtime: CityVisitorParkingRuntimeData,
@@ -605,7 +625,9 @@ async def _async_start_with_retry(
                     attempt,
                     attempts,
                 )
-            return _confirmed_reservation(provider_reservation, request), attempt
+            reservation = _confirmed_reservation(provider_reservation, request)
+            _remember_parking_area(runtime, reservation, request)
+            return reservation, attempt
 
         _LOGGER.warning(
             "Reservation start with provider %s failed (attempt %s of %s, %s); "
@@ -638,6 +660,7 @@ async def _async_start_with_retry(
                 "Reservation %s was booked despite the error; not retrying",
                 booked.reservation_id,
             )
+            _remember_parking_area(runtime, booked, request)
             return booked, attempt
         if attempt < attempts:
             await asyncio.sleep(START_RESERVATION_RETRY_DELAYS[attempt - 1])

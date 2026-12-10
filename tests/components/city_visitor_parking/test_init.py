@@ -215,6 +215,32 @@ async def test_update_listener_refreshes_on_favorite_parking_area_change(
     assert entry.runtime_data.favorite_parking_areas == ["2222"]
 
 
+async def test_remembered_parking_area_reaches_the_coordinator_data(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """A parking area recorded in the runtime data is applied by the next refresh."""
+    entry = await _setup_entry(hass, monkeypatch)
+    provider = cast("AsyncMock", entry.runtime_data.provider)
+    provider.reservation_target_paid_hours_only = True
+    provider.fetch_all.return_value = (
+        {"id": "permit", "paid_hours": []},
+        [
+            {
+                "id": "res1",
+                "start_time": "2030-01-01T10:00:00+00:00",
+                "end_time": "2030-01-01T11:00:00+00:00",
+            }
+        ],
+        [],
+        [{"id": "10", "name": "10"}, {"id": "10A", "name": "10A"}],
+    )
+
+    entry.runtime_data.reservation_parking_areas["res1"] = "10A"
+    await entry.runtime_data.coordinator.async_refresh()
+
+    assert entry.runtime_data.coordinator.data.reservations[0].parking_area_id == "10A"
+
+
 async def test_register_frontend_assets(
     hass: HomeAssistant, monkeypatch: MonkeyPatch
 ) -> None:

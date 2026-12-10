@@ -279,6 +279,7 @@ export type ParkingCardEditorConfig = {
   show_end_time?: boolean;
   default_license_plate?: string;
   config_entry_id?: string;
+  default_parking_area_id?: string;
   show_parking_area?: boolean;
   /** Balance kinds shown in the card; all kinds when unset. */
   balances?: BalanceKind[];

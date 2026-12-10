@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
+from freezegun import freeze_time
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.util import dt as dt_util
 from pycityvisitorparking.exceptions import ProviderError, ValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -20,13 +24,18 @@ from custom_components.city_visitor_parking.const import (
     CONF_DEFAULT_PARKING_AREA,
     CONF_FAVORITE_PARKING_AREAS,
     CONF_FREE_DATES,
+    CONF_FREE_WEEKDAYS,
     CONF_MUNICIPALITY,
     CONF_OPERATING_TIME_OVERRIDES,
     CONF_PERMIT_ID,
     CONF_PROVIDER_ID,
     DOMAIN,
 )
-from custom_components.city_visitor_parking.models import PaidParkingStatus, ParkingArea
+from custom_components.city_visitor_parking.models import (
+    PaidParkingStatus,
+    ParkingArea,
+    TimeRange,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -61,6 +70,65 @@ async def test_options_flow_save_overrides(hass: HomeAssistant) -> None:
     assert overrides["mon"][1]["start"] == "14:00"
     assert overrides["mon"][1]["end"] == "17:30"
     assert entry.title == "Mock Title"
+
+
+@pytest.mark.parametrize("cleared_fields", [{}, {"monday_paid_hours": ""}])
+async def test_options_flow_clears_saved_paid_hours(
+    hass: HomeAssistant, cleared_fields: dict[str, str]
+) -> None:
+    """Omitted and explicitly empty inputs both remove saved overrides."""
+    entry = _create_entry(
+        options={
+            CONF_OPERATING_TIME_OVERRIDES: {
+                "mon": [{"start": "08:00", "end": "09:00"}]
+            },
+            CONF_FREE_WEEKDAYS: ["sat"],
+            CONF_FREE_DATES: "25-12",
+        }
+    )
+    entry.add_to_hass(hass)
+    step = await hass.config_entries.options.async_init(entry.entry_id)
+    form = {
+        CONF_AUTO_END: False,
+        "operating_times": cleared_fields,
+        "free_parking_dates": {},
+    }
+
+    result = await hass.config_entries.options.async_configure(step["flow_id"], form)
+
+    assert result["type"] == "create_entry"
+    assert entry.options[CONF_OPERATING_TIME_OVERRIDES] == {}
+    assert entry.options[CONF_FREE_WEEKDAYS] == []
+    assert entry.options[CONF_FREE_DATES] == ""
+
+
+async def test_options_flow_keeps_a_cleared_override_empty_after_an_error(
+    hass: HomeAssistant,
+) -> None:
+    """Fixing another field must not restore a cleared paid-hours override."""
+    entry = _create_entry(
+        options={
+            CONF_OPERATING_TIME_OVERRIDES: {"mon": [{"start": "08:00", "end": "09:00"}]}
+        }
+    )
+    entry.add_to_hass(hass)
+    step = await hass.config_entries.options.async_init(entry.entry_id)
+    form = {
+        CONF_AUTO_END: False,
+        "operating_times": {},
+        "free_parking_dates": {CONF_FREE_DATES: "31-02"},
+    }
+    result = await hass.config_entries.options.async_configure(step["flow_id"], form)
+    assert result["errors"] == {"base": "invalid_free_date_format"}
+
+    day_schema = result["data_schema"].schema["operating_times"].schema.schema
+    monday = next(key for key in day_schema if key == "monday_paid_hours")
+    assert monday.description["suggested_value"] == ""
+
+    form["free_parking_dates"] = {CONF_FREE_DATES: "25-12"}
+    result = await hass.config_entries.options.async_configure(step["flow_id"], form)
+    assert result["type"] == "create_entry"
+    assert entry.options[CONF_OPERATING_TIME_OVERRIDES] == {}
 
 
 async def test_options_flow_invalid_range(hass: HomeAssistant) -> None:
@@ -160,7 +228,8 @@ async def test_options_flow_stores_the_default_parking_area(
         for parking_area_id in ("10", "630")
     )
     entry.runtime_data = SimpleNamespace(
-        coordinator=SimpleNamespace(data=SimpleNamespace(parking_areas=parking_areas))
+        provider=SimpleNamespace(),
+        coordinator=SimpleNamespace(data=SimpleNamespace(parking_areas=parking_areas)),
     )
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -177,6 +246,83 @@ async def test_options_flow_stores_the_default_parking_area(
     )
 
     assert result["data"][CONF_DEFAULT_PARKING_AREA] == "630"
+
+
+@pytest.mark.parametrize(
+    ("language", "hours", "empty"),
+    [
+        (
+            "nl",
+            "ma-vr 09:00-17:00; za 22:00-24:00; zo 00:00-02:00",
+            "Geen betaaltijden deze week",
+        ),
+        (
+            "en",
+            "Mon-Fri 09:00-17:00; Sat 22:00-24:00; Sun 00:00-02:00",
+            "No paid hours this week",
+        ),
+    ],
+)
+async def test_options_flow_localizes_paid_hours_only_parking_areas(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    hours: str,
+    empty: str,
+) -> None:
+    """Translate actual paid windows, leaving official names and fallback untouched."""
+    hass.config.language = language
+    tz = ZoneInfo("Europe/Amsterdam")
+    monday = datetime(2026, 12, 7, tzinfo=tz)
+    areas = [
+        (
+            "T10A+T10C",
+            "van Hoytemastraat, Weissenbruchstraat",
+            (
+                *(
+                    TimeRange(
+                        monday + timedelta(days=day, hours=start),
+                        monday + timedelta(days=day, hours=end),
+                    )
+                    for day in range(5)
+                    for start, end in [(9, 12), (12, 17)]
+                ),
+                TimeRange(
+                    monday + timedelta(days=5, hours=22),
+                    monday + timedelta(days=6, hours=2),
+                ),
+            ),
+        ),
+        ("10", "Benoordenhout - Zone 10", ()),
+        ("T10E", "Benoordenhout - Zuid", ()),
+    ]
+    entry = _create_entry(options={CONF_DEFAULT_PARKING_AREA: "T10A+T10C"})
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    free = PaidParkingStatus(is_paid_now=False, next_change_time=None, windows_today=())
+    entry.runtime_data = SimpleNamespace(
+        provider=SimpleNamespace(reservation_target_paid_hours_only=True),
+        coordinator=SimpleNamespace(
+            data=SimpleNamespace(
+                provider_default_parking_area_id="10",
+                parking_areas=tuple(
+                    ParkingArea(area_id, name, paid_hours, free)
+                    for area_id, name, paid_hours in areas
+                ),
+            ),
+        ),
+    )
+
+    with monkeypatch.context() as context, freeze_time(monday):
+        context.setattr(dt_util, "DEFAULT_TIME_ZONE", tz)
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    choices = result["data_schema"].schema[CONF_DEFAULT_PARKING_AREA].config["options"]
+    assert {choice["value"]: choice["label"] for choice in choices} == {
+        "10": "Benoordenhout - Zone 10",
+        "T10A+T10C": f"van Hoytemastraat, Weissenbruchstraat ({hours})",
+        "T10E": f"Benoordenhout - Zuid ({empty})",
+    }
 
 
 async def test_options_flow_keeps_the_default_area_when_areas_are_unknown(

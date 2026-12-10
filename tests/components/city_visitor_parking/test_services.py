@@ -2114,6 +2114,74 @@ async def test_service_start_reservation_passes_a_free_input_parking_area(
     )
 
 
+@pytest.mark.parametrize(
+    ("paid_hours_only", "expected_remembered"),
+    [(True, {"res-new": "10A"}), (False, {})],
+)
+async def test_service_start_reservation_remembers_a_paid_hours_only_parking_area(
+    hass: HomeAssistant,
+    *,
+    paid_hours_only: bool,
+    expected_remembered: dict[str, str],
+) -> None:
+    """The chosen parking area is passed on; it is remembered only when unreported.
+
+    A provider whose parking areas only choose the paid hours never reports the
+    parking area of a reservation, so the entry keeps the choice per reservation.
+    """
+    await async_setup_services(hass)
+    entry, device, provider = _create_entry_with_device(hass, "permit1")
+    provider.reservation_target_paid_hours_only = paid_hours_only
+    entry.runtime_data.coordinator.data = _coordinator_data(
+        "permit1", (_parking_area("10"), _parking_area("10A"))
+    )
+    now = datetime(2025, 1, 1, 12, 0, tzinfo=UTC)
+
+    with freeze_time(now):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_START_RESERVATION,
+            {
+                ATTR_DEVICE_ID: device.id,
+                ATTR_START_TIME: now + timedelta(hours=1),
+                ATTR_END_TIME: now + timedelta(hours=2),
+                ATTR_LICENSE_PLATE: "AB1234",
+                ATTR_PARKING_AREA_ID: "10A",
+            },
+            blocking=True,
+        )
+
+    assert (
+        provider.start_reservation.await_args.kwargs["reservation_target_id"] == "10A"
+    )
+    assert entry.runtime_data.reservation_parking_areas == expected_remembered
+
+
+async def test_update_reservation_replacement_keeps_a_paid_hours_only_parking_area(
+    hass: HomeAssistant,
+) -> None:
+    """A replacing reservation keeps the parking area of the one it replaces."""
+    await async_setup_services(hass)
+    entry, device, provider = _create_entry_with_device(hass, "permit1")
+    provider.reservation_target_paid_hours_only = True
+    start = datetime.now(UTC) - timedelta(minutes=10)
+    _with_current_reservation(entry, start, start + timedelta(hours=1))
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_UPDATE_RESERVATION,
+        {
+            ATTR_DEVICE_ID: device.id,
+            ATTR_RESERVATION_ID: "res1",
+            ATTR_LICENSE_PLATE: "XY-99-ZZ",
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    assert entry.runtime_data.reservation_parking_areas == {"res-new": "630"}
+
+
 def _create_entry_with_device(
     hass: HomeAssistant, permit_id: str, options: dict[str, object] | None = None
 ) -> tuple[MockConfigEntry, dr.DeviceEntry, AsyncMock]:
