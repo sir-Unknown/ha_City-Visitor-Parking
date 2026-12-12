@@ -2,7 +2,7 @@
 import { css, html, nothing, type TemplateResult } from "lit";
 import type {
   BalancePayload,
-  FavoriteOption,
+  FavoriteSelectOption,
   HomeAssistant,
   LocalizeTarget,
   ProgressButtonElement,
@@ -11,7 +11,7 @@ import type {
   ParkingAreaStatus,
 } from "./types";
 import { getGlobalHass, localize } from "./translations";
-import { DOMAIN, formatBalanceLabel, normalizeMatchValue } from "./helpers";
+import { DOMAIN, formatBalanceLabel, type FavoriteAction } from "./helpers";
 
 export { css };
 
@@ -287,86 +287,32 @@ export const renderParkingAreaSelect = (params: {
   `;
 };
 
-/** Renders the name/favorite selector, including preview and error states. */
+/** Renders the favorite picker independently of the editable name. */
 export const renderFavoriteSelect = (params: {
-  showName: boolean;
-  showFavorites: boolean;
-  favoriteValue: string;
-  favoriteSelectDisabled: boolean;
+  value: string;
+  disabled: boolean;
   hass: HomeAssistant | null | undefined;
-  favoritesOptions: FavoriteOption[];
-  favoritesError: string | null;
-  preview?: boolean;
+  options: FavoriteSelectOption[];
+  error: string | null;
   wrapSelect?: (content: TemplateResult) => unknown;
   localize: (key: string, ...args: Array<string | number>) => string;
   onSelected: (event: Event) => void;
-}): TemplateResult | typeof nothing => {
-  if (!params.showName) return nothing;
-
-  type FavoriteSelectOption = {
-    value: string;
-    label: string;
-  };
-
-  const seenValues = new Set<string>();
-  const selectOptions: FavoriteSelectOption[] = [];
-
-  for (const favorite of params.favoritesOptions) {
-    const name = favorite.name?.trim() || "";
-    const valueKey = normalizeMatchValue(name);
-    if (!valueKey || seenValues.has(valueKey)) continue;
-    seenValues.add(valueKey);
-    selectOptions.push({ value: name, label: name });
-  }
-  selectOptions.sort(
-    (first, second) =>
-      first.label.localeCompare(second.label) ||
-      first.value.localeCompare(second.value),
-  );
-  const inputValue = params.favoriteValue;
-
-  if (params.preview) {
-    return html`
-      <div class="row">
-        <ha-input
-          appearance="material"
-          .label=${params.localize("field.name")}
-          .value=${inputValue}
-          ?disabled=${true}
-        ></ha-input>
-      </div>
-    `;
-  }
-
-  if (!params.showFavorites) {
-    return html`
-      <div class="row">
-        <ha-input
-          id="favorite"
-          appearance="material"
-          .label=${params.localize("field.name")}
-          .value=${inputValue}
-        ></ha-input>
-      </div>
-    `;
-  }
-
+}): TemplateResult => {
   const selectContent = html`
     <ha-selector
-      id="favorite"
+      id="favoriteSelect"
       .hass=${params.hass}
       .selector=${{
         select: {
-          options: selectOptions,
+          options: params.options,
           mode: "dropdown",
-          custom_value: true,
           clearable: true,
         },
       }}
-      .label=${params.localize("field.name")}
-      .value=${inputValue}
+      .label=${params.localize("field.favorite")}
+      .value=${params.value}
       .required=${false}
-      ?disabled=${params.favoriteSelectDisabled}
+      ?disabled=${params.disabled}
       @value-changed=${params.onSelected}
     ></ha-selector>
   `;
@@ -378,10 +324,8 @@ export const renderFavoriteSelect = (params: {
   return html`
     <div class="row">
       ${wrappedSelect}
-      ${params.favoritesError
-        ? html`<ha-alert alert-type="warning">
-            ${params.favoritesError}
-          </ha-alert>`
+      ${params.error
+        ? html`<ha-alert alert-type="warning"> ${params.error} </ha-alert>`
         : nothing}
     </div>
   `;
@@ -389,12 +333,8 @@ export const renderFavoriteSelect = (params: {
 
 /** Renders the favorite action controls together with the start button area. */
 export const renderFavoriteActionRow = (params: {
-  showFavorites: boolean;
-  showAddFavorite: boolean;
-  showRemoveFavorite: boolean;
-  selectedFavoriteId: string;
-  favoriteRemoveDisabled: boolean;
-  favoriteAddDisabled: boolean;
+  favoriteAction?: FavoriteAction["kind"];
+  favoriteActionDisabled: boolean;
   startInFlight: boolean;
   startButtonSuccess: boolean;
   startButtonWarning: boolean;
@@ -406,42 +346,33 @@ export const renderFavoriteActionRow = (params: {
   language: string | undefined;
   localize: (key: string, ...args: Array<string | number>) => string;
 }): TemplateResult => {
-  const showFavoriteButton =
-    params.showFavorites &&
-    (params.showRemoveFavorite || params.showAddFavorite);
-  const showBalance = !showFavoriteButton && params.hasTarget;
+  const action = params.favoriteAction;
+  const label = action ? params.localize(`action.${action}_favorite`) : "";
+  const showBalance = !action && params.hasTarget;
   return html`
     <div class="row actions">
       <div class="favorite-actions">
-        ${params.showFavorites
-          ? params.showRemoveFavorite
-            ? html`
-                <ha-badge
-                  id="removeFavorite"
-                  type="button"
-                  .label=${params.localize("action.remove_favorite")}
-                  data-favorite-id=${params.selectedFavoriteId}
-                  ?disabled=${params.favoriteRemoveDisabled}
-                  title=${params.localize("action.remove_favorite")}
-                  aria-label=${params.localize("action.remove_favorite")}
-                >
-                  <ha-icon slot="icon" icon="mdi:trash-can-outline"></ha-icon>
-                </ha-badge>
-              `
-            : params.showAddFavorite
-              ? html`
-                  <ha-badge
-                    id="addFavorite"
-                    type="button"
-                    .label=${params.localize("action.add_favorite")}
-                    ?disabled=${params.favoriteAddDisabled}
-                    title=${params.localize("action.add_favorite")}
-                    aria-label=${params.localize("action.add_favorite")}
-                  >
-                    <ha-icon slot="icon" icon="mdi:heart-outline"></ha-icon>
-                  </ha-badge>
-                `
-              : nothing
+        ${action
+          ? html`
+              <ha-badge
+                id="favoriteAction"
+                type="button"
+                .label=${label}
+                data-action=${action}
+                ?disabled=${params.favoriteActionDisabled}
+                title=${label}
+                aria-label=${label}
+              >
+                <ha-icon
+                  slot="icon"
+                  icon=${{
+                    add: "mdi:heart-outline",
+                    update: "mdi:pencil-outline",
+                    remove: "mdi:trash-can-outline",
+                  }[action]}
+                ></ha-icon>
+              </ha-badge>
+            `
           : nothing}
         ${showBalance
           ? params.balances.map((balance) => {

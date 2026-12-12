@@ -80,6 +80,18 @@ If your account has several permits, for example your own permit and one you wer
 
 More screenshots: [wiki/en/Lovelace-Cards](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/lovelace-cards)
 
+### Edit a favorite
+
+On the new reservation card, select the favorite, change its name or license
+plate, then select **Update favorite** if your provider supports that change.
+Favorites with the same name are listed separately with their license plates.
+To add a separate favorite, clear the selection first.
+
+In Amsterdam, the new favorite is created before the old one is removed. If
+the portal rejects the replacement, the old favorite stays. If the old one
+cannot be removed, both may appear: check the list before trying again, and
+remove the old one if the replacement is correct.
+
 ---
 
 ## Supported municipalities

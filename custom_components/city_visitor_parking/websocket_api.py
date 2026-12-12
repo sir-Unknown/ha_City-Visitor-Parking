@@ -107,7 +107,13 @@ async def _ws_list_favorites(
         connection.send_error(msg_id, "favorites_failed", "Could not fetch favorites")
         return
 
-    connection.send_result(msg_id, {"favorites": normalize_favorites(favorites)})
+    connection.send_result(
+        msg_id,
+        {
+            "favorites": normalize_favorites(favorites),
+            "favorite_update_fields": list(provider.favorite_update_fields),
+        },
+    )
     _LOGGER.debug(
         "Favorites websocket response for %s (permit %s): %s favorites "
         "(duration=%.3fs)",

@@ -80,6 +80,20 @@ Heeft je account meerdere vergunningen, bijvoorbeeld je eigen vergunning en een 
 
 Meer schermafbeeldingen: [wiki/en/Lovelace-Cards](https://github.com/sir-Unknown/ha_City-Visitor-Parking/wiki/lovelace-cards)
 
+### Een favoriet wijzigen
+
+Selecteer de favoriet op de kaart **Reservering starten**, wijzig de naam of
+het kenteken en kies **Favoriet bijwerken**. Die knop verschijnt alleen voor
+wijzigingen die je aanbieder ondersteunt. Favorieten met dezelfde naam staan
+apart in de lijst, met hun kenteken. Voor een aparte favoriet wis je eerst
+de selectie.
+
+In Amsterdam wordt eerst de nieuwe favoriet aangemaakt en daarna de oude
+verwijderd. Weigert het portaal de vervanging, dan blijft de oude favoriet
+staan. Lukt het verwijderen van de oude favoriet niet, dan kunnen beide in de
+lijst staan. Controleer de lijst voordat je het opnieuw probeert en verwijder
+de oude favoriet wanneer de vervanging klopt.
+
 ---
 
 ## Ondersteunde gemeenten

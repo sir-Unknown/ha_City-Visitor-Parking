@@ -117,15 +117,20 @@ export type PermitOption = {
   disabled: boolean;
 };
 
-/** Lightweight favorite data accepted by form and selector helpers. */
-export type FavoriteOption = {
+/** Favorite data returned by the favorites websocket command. */
+export type FavoriteItem = {
   id?: string;
   license_plate?: string;
   name?: string;
 };
-/** Favorite payload shape returned by service and websocket responses. */
-export type FavoriteItem = FavoriteOption & {
-  [key: string]: unknown;
+
+export type FavoriteSelectOption = { value: string; label: string };
+
+export type FavoriteUpdateField = "license_plate" | "name";
+
+export type FavoritesResponse = {
+  favorites: FavoriteItem[];
+  favorite_update_fields: FavoriteUpdateField[];
 };
 
 /** Kind of a permit balance; the permit has at most one balance per kind. */
