@@ -12,5 +12,5 @@
   "issue_tracker": "https://github.com/sir-Unknown/ha_City-Visitor-Parking/issues",
   "loggers": ["pycityvisitorparking"],
   "requirements": ["pycityvisitorparking==0.7.4"],
-  "version": "0.0.0"
+  "version": "0.7.4"
 }
