@@ -4,6 +4,8 @@ import type {
   BalancePayload,
   DeviceEntry,
   FavoriteItem,
+  FavoriteSelectOption,
+  FavoriteUpdateField,
   HomeAssistant,
   LocalizeTarget,
   PermitEntry,
@@ -50,37 +52,83 @@ export const normalizeMatchValue = (value: string | undefined | null): string =>
 export const normalizePlateValue = (value: string | undefined | null): string =>
   normalizeMatchValue(value).replace(/[^a-z0-9]/g, "");
 
-/** Builds lookup maps so favorite matching stays cheap during card interaction. */
-export const createFavoriteIndex = (favorites: FavoriteItem[]) => {
-  const byPlate = new Map<string, FavoriteItem>();
-  const byPlateName = new Map<string, FavoriteItem>();
-  const byValue = new Map<string, FavoriteItem>();
-  for (const favorite of favorites) {
-    const plateKey = normalizePlateValue(favorite.license_plate);
-    if (plateKey) {
-      byPlate.set(plateKey, favorite);
-      const nameKey = normalizeMatchValue(favorite.name);
-      if (nameKey) byPlateName.set(`${plateKey}|${nameKey}`, favorite);
-    }
-    const nameValueKey = normalizeMatchValue(favorite.name);
-    if (nameValueKey) byValue.set(nameValueKey, favorite);
-  }
-  return { byPlate, byPlateName, byValue };
-};
+/** Use the opaque provider ID, not an editable label, as the selector value. */
+export const favoriteOptionValue = (favorite: FavoriteItem): string =>
+  favorite.id
+    ? `id:${favorite.id}`
+    : `plate:${normalizePlateValue(favorite.license_plate)}`;
 
-/** Clears transient favorite-action flags after a request or form reset. */
-export const clearFavoriteTransientState = (context: {
-  _pendingRemoveFavoriteId: string | null;
-  _favoriteRemoveInFlight: boolean;
-  _favoriteAddInFlight: boolean;
-  _suppressFavoriteClear: boolean;
-}): void => {
-  Object.assign(context, {
-    _pendingRemoveFavoriteId: null,
-    _favoriteRemoveInFlight: false,
-    _favoriteAddInFlight: false,
-    _suppressFavoriteClear: false,
-  });
+/** Show the plate alongside the name so namesakes can be picked separately. */
+export const buildFavoriteOptions = (
+  favorites: readonly FavoriteItem[],
+): FavoriteSelectOption[] =>
+  favorites
+    .map((favorite) => {
+      const plate = favorite.license_plate?.trim() ?? "";
+      const name = favorite.name?.trim();
+      return {
+        value: favoriteOptionValue(favorite),
+        label:
+          name && plate && name !== plate
+            ? `${name} (${plate})`
+            : name || plate || favorite.id || "",
+      };
+    })
+    .sort((first, second) => first.label.localeCompare(second.label));
+
+export type FavoriteAction =
+  | { kind: "add"; data: { license_plate: string; name: string } }
+  | {
+      kind: "update";
+      data: { favorite_id: string; license_plate?: string; name?: string };
+    }
+  | { kind: "remove"; data: { favorite_id: string } };
+
+/** Editing a selected favorite must never turn into an add or a removal. */
+export const getFavoriteAction = (
+  favorites: readonly FavoriteItem[],
+  selected: FavoriteItem | undefined,
+  updateFields: readonly FavoriteUpdateField[],
+  licensePlate: string,
+  name: string,
+): FavoriteAction | null => {
+  const plate = normalizePlateValue(licensePlate);
+  if (!selected) {
+    return plate &&
+      name &&
+      !favorites.some(
+        (item) => normalizePlateValue(item.license_plate) === plate,
+      )
+      ? { kind: "add", data: { license_plate: licensePlate, name } }
+      : null;
+  }
+  const plateChanged = plate !== normalizePlateValue(selected.license_plate);
+  const nameChanged = name !== (selected.name?.trim() ?? "");
+  const favoriteId = selected.id || selected.license_plate;
+  if (!plateChanged && !nameChanged && favoriteId) {
+    return { kind: "remove", data: { favorite_id: favoriteId } };
+  }
+  if (
+    !selected.id ||
+    !plate ||
+    (plateChanged && !updateFields.includes("license_plate")) ||
+    (nameChanged && !updateFields.includes("name")) ||
+    favorites.some(
+      (item) =>
+        item !== selected &&
+        normalizePlateValue(item.license_plate) === plate &&
+        (item.name?.trim() ?? "") === name,
+    )
+  )
+    return null;
+  return {
+    kind: "update",
+    data: {
+      favorite_id: selected.id,
+      ...(plateChanged ? { license_plate: licensePlate } : {}),
+      ...(nameChanged ? { name } : {}),
+    },
+  };
 };
 
 /** Invalidates cached favorites and optionally resets retry/loading state. */

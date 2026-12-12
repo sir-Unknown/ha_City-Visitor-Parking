@@ -75,8 +75,10 @@ async def test_ws_list_favorites_success(hass: HomeAssistant) -> None:
     entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
 
     provider = AsyncMock()
+    provider.favorite_update_fields = ("license_plate", "name")
     provider.list_favorites.return_value = [
         {"id": "fav1", "license_plate": "AB-1234", "name": "Car"},
+        {"id": "fav2", "license_plate": "EF-9012", "name": "Car"},
         {"license_plate": "CD-5678"},
         SimpleNamespace(name="Ignored"),
     ]
@@ -92,10 +94,12 @@ async def test_ws_list_favorites_success(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
 
     result = _first_result(raw_connection)
-    favorites = cast("list[dict[str, object]]", result["favorites"])
-    assert favorites[0]["id"] == "fav1"
-    assert favorites[0]["license_plate"] == "AB-1234"
-    assert favorites[1]["license_plate"] == "CD-5678"
+    assert result["favorite_update_fields"] == ["license_plate", "name"]
+    assert result["favorites"] == [
+        {"id": "fav1", "license_plate": "AB-1234", "name": "Car"},
+        {"id": "fav2", "license_plate": "EF-9012", "name": "Car"},
+        {"license_plate": "CD-5678"},
+    ]
 
 
 async def test_ws_list_favorites_invalid_target(hass: HomeAssistant) -> None:

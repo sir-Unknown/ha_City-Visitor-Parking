@@ -5,6 +5,9 @@ import type {
   BalancePayload,
   DeviceEntry,
   FavoriteItem,
+  FavoritesResponse,
+  FavoriteSelectOption,
+  FavoriteUpdateField,
   HomeAssistant,
   PermitOption,
   PaidParkingStatus,
@@ -27,20 +30,20 @@ import {
   WS_GET_STATUS,
   applyPaidParkingStatus,
   applyParkingAreaToStatus,
+  buildFavoriteOptions,
   buildPermitOptions,
-  clearFavoriteTransientState,
-  createFavoriteIndex,
   extractEventValue,
+  favoriteOptionValue,
   fetchParkingAreaStatus,
   fetchPermitEntries,
   fetchReservations,
   filterDomainDevicesForEntry,
   formatDateTimeLocal,
   getConfigEntryId,
+  getFavoriteAction,
   invalidateFavoritesCache,
   isHassRunning,
   isInvalidParkingAreaError,
-  normalizeMatchValue,
   normalizePlateValue,
   normalizePaidParkingStatus,
   normalizeParkingAreas,
@@ -52,6 +55,7 @@ import {
   selectCardBalances,
   setPendingPermitDefaults,
   startedReservationMessage,
+  type FavoriteAction,
 } from "./helpers";
 import {
   BASE_CARD_STYLES,
@@ -79,12 +83,11 @@ const STATUS_REFRESH_MS = 300000;
 type CardConfig = ParkingCardEditorConfig & {
   device_id?: string;
 };
-type FavoriteActionState = {
-  showAddFavorite: boolean;
-  showRemoveFavorite: boolean;
-  selectedFavorite: FavoriteItem | null;
-  removeFavorite: FavoriteItem | null;
-};
+const FAVORITE_FEEDBACK = {
+  add: ["adding_favorite", "favorite_added", "favorite_add_failed"],
+  update: ["updating_favorite", "favorite_updated", "favorite_update_failed"],
+  remove: ["removing_favorite", "favorite_removed", "favorite_remove_failed"],
+} as const;
 
 const INPUT_VALUE_IDS = new Set([
   "licensePlate",
@@ -131,26 +134,23 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
   _deviceLoadPromise: Promise<void> | null = null;
   _deviceIdByEntryId = new Map<string, string | null>();
   _favorites: FavoriteItem[] = [];
+  _favoriteOptions: FavoriteSelectOption[] = [];
+  _favoriteUpdateFields: FavoriteUpdateField[] = [];
   _favoritesError: string | null = null;
   _favoritesLoadedFor: string | null = null;
   _favoritesRetryAfter = 0;
   _favoritesLoading = false;
-  _favoritesByPlate = new Map<string, FavoriteItem>();
-  _favoritesByPlateName = new Map<string, FavoriteItem>();
-  _favoritesByValue = new Map<string, FavoriteItem>();
   _permitOptions: PermitOption[] = [];
   _permitOptionsLoaded = false;
   _permitOptionsLoading = false;
   _permitOptionsLoadPromise: Promise<void> | null = null;
   _formValues: Record<string, string> = {};
-  _pendingRemoveFavoriteId: string | null = null;
+  _selectedFavoriteValue = "";
   _selectedEntryId: string | null = null;
   _startButtonSuccess = false;
   _startButtonSuccessTimeout: number | null = null;
   _startInFlight = false;
-  _favoriteRemoveInFlight = false;
-  _favoriteAddInFlight = false;
-  _suppressFavoriteClear = false;
+  _favoriteWriteInFlight = false;
   _paidState: "paid" | "free" | null = null;
   _windowKind: "current" | "next" | null = null;
   _windowStartIso: string | null = null;
@@ -261,6 +261,7 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       this._setInputValue("licensePlate", this._config.default_license_plate);
     }
     if (priorShowName && !this._config.show_name) {
+      this._resetFavoritesState();
       this._setInputValue("favorite", "");
     }
     if (priorShowFavorites && !this._config.show_favorites) {
@@ -427,49 +428,32 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     this._favoritesLoading = true;
     this._requestRender();
     try {
-      const result = await this._hass.callWS<{ favorites?: FavoriteItem[] }>({
+      const result = await this._hass.callWS<FavoritesResponse>({
         type: WS_LIST_FAVORITES,
         config_entry_id: entryId,
       });
-      this._setFavorites(
-        Array.isArray(result?.favorites) ? result.favorites : [],
-      );
+      if (this._getActiveEntryId() !== entryId) return;
+      this._favorites = result.favorites;
+      this._favoriteOptions = buildFavoriteOptions(result.favorites);
+      this._favoriteUpdateFields = result.favorite_update_fields;
+      if (!this._selectedFavorite()) this._selectedFavoriteValue = "";
       this._favoritesRetryAfter = 0;
     } catch (err: unknown) {
+      if (this._getActiveEntryId() !== entryId) return;
       invalidateFavoritesCache(this);
       this._favoritesRetryAfter = Date.now() + 15000;
-      this._setFavorites([]);
+      this._favorites = [];
+      this._favoriteOptions = [];
+      this._favoriteUpdateFields = [];
       this._favoritesError = this._errorMessage(
         err,
         "message.load_favorites_failed",
       );
     } finally {
-      this._favoritesLoading = false;
-      if (this._pendingRemoveFavoriteId) {
-        const pendingId = normalizeMatchValue(this._pendingRemoveFavoriteId);
-        const stillPresent = this._favorites.some((favorite: FavoriteItem) => {
-          const candidate = normalizeMatchValue(
-            favorite.id || favorite.license_plate,
-          );
-          return candidate === pendingId;
-        });
-        if (this._favoritesError || stillPresent) {
-          this._setStatus(
-            this._localize("message.favorite_remove_failed"),
-            "warning",
-          );
-        } else {
-          this._setStatus(
-            this._localize("message.favorite_removed"),
-            "success",
-            5000,
-          );
-          this._setInputValue("licensePlate", "");
-          this._setInputValue("favorite", "");
-        }
-        this._pendingRemoveFavoriteId = null;
+      if (this._getActiveEntryId() === entryId) {
+        this._favoritesLoading = false;
+        this._requestRender();
       }
-      this._requestRender();
     }
   }
 
@@ -535,49 +519,33 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     return loadPromise;
   }
 
-  _getFavoriteActionState(): FavoriteActionState {
-    if (!this._config?.show_favorites || !this._config?.show_name) {
-      return {
-        showAddFavorite: false,
-        showRemoveFavorite: false,
-        selectedFavorite: null,
-        removeFavorite: null,
-      };
-    }
-    const controlsDisabled = this._isInEditor();
-    const license = this._getInputValue("licensePlate").trim();
-    const name = this._getInputValue("favorite").trim();
-    const selectedFavorite = this._findFavoriteByValue(
-      this._getInputValue("favorite"),
+  _selectedFavorite(): FavoriteItem | undefined {
+    return this._selectedFavoriteValue
+      ? this._favorites.find(
+          (favorite) =>
+            favoriteOptionValue(favorite) === this._selectedFavoriteValue,
+        )
+      : undefined;
+  }
+
+  _getFavoriteAction(): FavoriteAction | null {
+    if (
+      !this._config?.show_favorites ||
+      !this._config.show_name ||
+      !this._deviceId ||
+      this._favoritesLoadedFor !== this._getActiveEntryId() ||
+      this._isInEditor() ||
+      this._favoritesLoading ||
+      this._favoritesError
+    )
+      return null;
+    return getFavoriteAction(
+      this._favorites,
+      this._selectedFavorite(),
+      this._favoriteUpdateFields,
+      this._getInputValue("licensePlate").trim(),
+      this._getInputValue("favorite").trim(),
     );
-    const selectedFavoriteMatchesLicense = selectedFavorite
-      ? this._selectedFavoriteMatchesLicense(selectedFavorite, license)
-      : false;
-    const licenseFavorite = this._findFavorite(license, "");
-    const removeFavorite = selectedFavoriteMatchesLicense
-      ? selectedFavorite
-      : licenseFavorite;
-    const matchingFavorite = name
-      ? this._findFavorite(license, name)
-      : licenseFavorite;
-    const canManageFavorites =
-      !controlsDisabled && !this._favoritesLoading && Boolean(this._deviceId);
-    const showAddFavorite =
-      canManageFavorites &&
-      Boolean(license) &&
-      Boolean(name) &&
-      !matchingFavorite &&
-      !licenseFavorite &&
-      !selectedFavoriteMatchesLicense;
-    const showRemoveFavorite =
-      canManageFavorites &&
-      Boolean(removeFavorite?.id || removeFavorite?.license_plate);
-    return {
-      showAddFavorite: showAddFavorite && !showRemoveFavorite,
-      showRemoveFavorite,
-      selectedFavorite,
-      removeFavorite,
-    };
   }
 
   render(): TemplateResult {
@@ -609,7 +577,10 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     const controlsDisabled = this._isInEditor();
     const localizeFn = this._localize;
     const permitSelectValue = activeEntryId ?? "";
-    const permitSelectDisabled = controlsDisabled || this._permitOptionsLoading;
+    const permitSelectDisabled =
+      controlsDisabled ||
+      this._permitOptionsLoading ||
+      this._favoriteWriteInFlight;
     const selectedPermitDisabled = Boolean(
       activeEntryId &&
       this._permitOptions.find((o) => o.id === activeEntryId)?.disabled,
@@ -637,17 +608,12 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
               this._parkingAreaFreeInputByEntryId.get(option.id) === true,
             ),
           )));
-    const { showAddFavorite, showRemoveFavorite, removeFavorite } =
-      this._getFavoriteActionState();
-    const favoriteRemoveDisabled =
-      controlsDisabled || this._favoriteRemoveInFlight;
-    const favoriteAddDisabled =
-      controlsDisabled ||
-      this._favoriteAddInFlight ||
-      !this._getInputValue("licensePlate").trim();
-    const favoritesOptions = this._favorites;
+    const favoriteAction = this._getFavoriteAction();
     const favoriteSelectDisabled =
-      controlsDisabled || this._favoritesLoading || selectedPermitDisabled;
+      controlsDisabled ||
+      this._favoritesLoading ||
+      this._favoriteWriteInFlight ||
+      selectedPermitDisabled;
     const { start: resolvedStart, end: resolvedEnd } = this._resolveTimes();
     const plateAlreadyActive = (() => {
       if (!hasLicense || !resolvedStart || !resolvedEnd) return false;
@@ -664,6 +630,7 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       !hasTarget ||
       !hasLicense ||
       plateAlreadyActive ||
+      this._favoriteWriteInFlight ||
       this._startInFlight ||
       this._parkingAreaPending(activeEntryId);
     const todayStart = new Date();
@@ -702,19 +669,34 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
                 onSelected: this._onParkingAreaSelectChange,
               })
             : nothing}
-          ${renderFavoriteSelect({
-            showName,
-            showFavorites,
-            favoriteValue,
-            favoriteSelectDisabled,
-            hass: this._hass,
-            favoritesOptions,
-            favoritesError: this._favoritesError,
-            preview: controlsDisabled,
-            localize: localizeFn,
-            onSelected: this._onFavoriteSelectChange,
-            wrapSelect: (content) => keyed(activeEntryId ?? "", content),
-          })}
+          ${showName
+            ? html`
+                ${showFavorites && !controlsDisabled
+                  ? renderFavoriteSelect({
+                      value: this._selectedFavoriteValue,
+                      disabled: favoriteSelectDisabled,
+                      hass: this._hass,
+                      options: this._favoriteOptions,
+                      error: this._favoritesError,
+                      localize: localizeFn,
+                      onSelected: this._onFavoriteSelectChange,
+                      wrapSelect: (content) =>
+                        keyed(activeEntryId ?? "", content),
+                    })
+                  : nothing}
+                <div class="row">
+                  <ha-input
+                    id="favorite"
+                    appearance="material"
+                    .label=${localizeFn("field.name")}
+                    .value=${favoriteValue}
+                    ?disabled=${controlsDisabled ||
+                    selectedPermitDisabled ||
+                    this._favoriteWriteInFlight}
+                  ></ha-input>
+                </div>
+              `
+            : nothing}
           <div class="row">
             <ha-input
               id="licensePlate"
@@ -725,7 +707,9 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
                 ? localizeFn("placeholder.license_plate")
                 : ""}
               .value=${priorLicense}
-              ?disabled=${controlsDisabled || selectedPermitDisabled}
+              ?disabled=${controlsDisabled ||
+              selectedPermitDisabled ||
+              this._favoriteWriteInFlight}
               @focusin=${this._onLicensePlateFocusIn}
               @focusout=${this._onLicensePlateFocusOut}
             ></ha-input>
@@ -773,13 +757,9 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
               `
             : nothing}
           ${renderFavoriteActionRow({
-            showFavorites: showFavorites && showName,
-            showAddFavorite,
-            showRemoveFavorite,
-            selectedFavoriteId:
-              removeFavorite?.id || removeFavorite?.license_plate || "",
-            favoriteRemoveDisabled,
-            favoriteAddDisabled,
+            favoriteAction: favoriteAction?.kind,
+            favoriteActionDisabled:
+              this._favoriteWriteInFlight || this._startInFlight,
             startInFlight: this._startInFlight,
             startButtonSuccess: this._startButtonSuccess,
             startButtonWarning: selectedPermitDisabled,
@@ -820,37 +800,14 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     }
   }
 
-  _scheduleFavoriteActionsUpdate(): void {
-    if (!this._config?.show_favorites || !this._config?.show_name) return;
-    const license = this._getInputValue("licensePlate").trim();
-    const name = this._getInputValue("favorite").trim();
-    const matchingFavorite = this._findFavorite(license, name);
-    if (matchingFavorite) {
-      const matchingValue = (matchingFavorite.name || "").trim();
-      const currentValue = normalizeMatchValue(this._getInputValue("favorite"));
-      if (
-        matchingValue &&
-        currentValue !== normalizeMatchValue(matchingValue)
-      ) {
-        this._setInputValue("favorite", matchingValue);
-      }
-    }
-    this._requestRender();
-  }
-
   _handleClick(event: Event): void {
     if (this._isInEditor()) return;
     const path = event.composedPath() as HTMLElement[];
     const findById = (id: string): HTMLElement | undefined =>
       path.find((el) => el instanceof HTMLElement && el.id === id);
-    const removeButton = findById("removeFavorite");
-    if (removeButton) {
-      const id = removeButton.getAttribute("data-favorite-id") ?? "";
-      void this._removeFavorite(id);
-      return;
-    }
-    if (findById("addFavorite")) {
-      void this._addFavorite();
+    const favoriteButton = findById("favoriteAction");
+    if (favoriteButton) {
+      void this._writeFavorite(favoriteButton.dataset.action);
       return;
     }
     const startButton = findById("startReservation");
@@ -860,10 +817,6 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
   _handleInput(event: Event): void {
     const field = this._getValueFromEvent(event, INPUT_VALUE_IDS);
     if (field) this._setInputValue(field.id, field.value);
-    if (field?.id === "licensePlate") {
-      this._scheduleFavoriteActionsUpdate();
-      return;
-    }
     if (field?.id === "startDateTime" || field?.id === "endDateTime") {
       this._timesEditedSinceParkingAreaPick = true;
     }
@@ -1070,48 +1023,20 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     if (
       !this._config?.show_favorites ||
       !this._config?.show_name ||
-      this._isInEditor()
+      this._isInEditor() ||
+      this._favoriteWriteInFlight
     )
       return;
     const select = event.currentTarget as
       | (HTMLElement & { value?: string })
       | null;
-    const path = event.composedPath();
-    const pathValueElement = path.find(
-      (node): node is HTMLElement & { value?: string } =>
-        node instanceof HTMLElement &&
-        (node.id === "favorite" || node.getAttribute("id") === "favorite"),
-    );
-    const nextValue = extractEventValue(event, select ?? pathValueElement);
-    if (this._suppressFavoriteClear) {
-      this._suppressFavoriteClear = false;
-      if (!nextValue) {
-        this._setInputValue("favorite", "");
-        this._scheduleFavoriteActionsUpdate();
-        return;
-      }
-    }
-    if (!nextValue) {
-      this._setInputValue("favorite", "");
-      void this._applyFavoriteSelection("", "");
-      return;
-    }
-    const favorite = this._favoritesByValue.get(normalizeMatchValue(nextValue));
-    if (favorite) {
-      const preferredValue = (favorite.name || "").trim();
-      this._setInputValue("favorite", preferredValue);
-      void this._applyFavoriteSelection(
-        favorite.license_plate || nextValue,
-        favorite.name ?? "",
-      );
-      return;
-    }
-    this._setInputValue("favorite", nextValue);
-    // Treat custom values as visitor names, not license plates.
-    void this._applyFavoriteSelection(
-      this._getInputValue("licensePlate"),
-      nextValue,
-    );
+    const value = extractEventValue(event, select);
+    if (value === this._selectedFavoriteValue) return;
+    this._selectedFavoriteValue = value;
+    const favorite = this._selectedFavorite();
+    this._setInputValue("favorite", favorite?.name ?? "");
+    this._setInputValue("licensePlate", favorite?.license_plate ?? "");
+    this._requestRender();
   }
 
   _handlePermitChange(value: string): void {
@@ -1135,7 +1060,6 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     this._selectedEntryId = value;
     setPendingPermitDefaults(this, value, true);
     this._resetDeviceState();
-    this._suppressFavoriteClear = false;
     this._setInputValue("favorite", "");
     applyPaidParkingStatus(this, this._getEffectivePaidParkingStatus(value));
     this._applyStatusDefaultsToForm(true);
@@ -1152,8 +1076,10 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       resetRetryAfter: true,
       clearLoading: true,
     });
-    clearFavoriteTransientState(this);
-    this._setFavorites([]);
+    this._selectedFavoriteValue = "";
+    this._favorites = [];
+    this._favoriteOptions = [];
+    this._favoriteUpdateFields = [];
   }
 
   _resetDeviceState(): void {
@@ -1171,7 +1097,6 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
       Boolean(this._formValues.favorite);
     delete this._formValues.licensePlate;
     delete this._formValues.favorite;
-    clearFavoriteTransientState(this);
     if (hadValues) this._requestRender();
   }
 
@@ -1241,14 +1166,6 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     }
   }
 
-  _setFavorites(favorites: FavoriteItem[]): void {
-    this._favorites = favorites;
-    const { byPlate, byPlateName, byValue } = createFavoriteIndex(favorites);
-    this._favoritesByPlate = byPlate;
-    this._favoritesByPlateName = byPlateName;
-    this._favoritesByValue = byValue;
-  }
-
   _applyPendingPermitDefaults(entryId: string, areaChanged: boolean): void {
     if (!areaChanged && this._pendingPermitDefaultsEntryId !== entryId) return;
     this._applyStatusDefaultsToForm(
@@ -1257,95 +1174,73 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     setPendingPermitDefaults(this, null, false);
   }
 
-  _findFavorite(license: string, name: string): FavoriteItem | null {
-    const licenseKey = normalizePlateValue(license);
-    const nameKey = normalizeMatchValue(name);
-    if (!licenseKey) return null;
-    if (!nameKey) return this._favoritesByPlate.get(licenseKey) ?? null;
-    return this._favoritesByPlateName.get(`${licenseKey}|${nameKey}`) ?? null;
-  }
-
-  _findFavoriteByValue(value?: string | null): FavoriteItem | null {
-    const favoriteValue = normalizeMatchValue(value);
-    if (!favoriteValue) return null;
-    return this._favoritesByValue.get(favoriteValue) ?? null;
-  }
-
-  _selectedFavoriteMatchesLicense(
-    favorite: FavoriteItem,
-    license: string,
-  ): boolean {
-    const key = normalizePlateValue(favorite.license_plate || favorite.id);
-    return Boolean(key) && key === normalizePlateValue(license);
-  }
-
-  async _addFavorite(): Promise<void> {
-    const license = this._getInputValue("licensePlate").trim();
+  async _writeFavorite(expected: string | undefined): Promise<void> {
     if (
       !this._hass ||
       !this._deviceId ||
-      !license ||
-      !this._config?.show_favorites
+      this._favoriteWriteInFlight ||
+      this._startInFlight
     )
       return;
-    if (this._favoriteAddInFlight) return;
+    const action = this._getFavoriteAction();
+    if (!action || action.kind !== expected) return;
+
+    const [working, succeeded, failed] = FAVORITE_FEEDBACK[action.kind];
+    const entryId = this._getActiveEntryId();
+    const licensePlate = normalizePlateValue(
+      this._getInputValue("licensePlate"),
+    );
     const name = this._getInputValue("favorite").trim();
-    this._favoriteAddInFlight = true;
-    this._setStatus(this._localize("message.adding_favorite"), "info", 5000);
+    this._favoriteWriteInFlight = true;
+    this._setStatus(this._localize(`message.${working}`), "info", 5000);
     this._requestRender();
+    let failure: string | null = null;
     try {
-      await this._hass.callService(DOMAIN, "add_favorite", {
+      await this._hass.callService(DOMAIN, `${action.kind}_favorite`, {
         device_id: this._deviceId,
-        license_plate: license,
-        ...(name ? { name } : {}),
+        ...action.data,
       });
     } catch (err: unknown) {
-      this._setStatus(
-        this._errorMessage(err, "message.favorite_add_failed"),
-        "warning",
-      );
-      this._favoriteAddInFlight = false;
-      this._requestRender();
-      return;
+      failure = this._errorMessage(err, `message.${failed}`);
     }
-    invalidateFavoritesCache(this);
-    await this._maybeLoadFavorites();
-    this._setStatus(this._localize("message.favorite_added"), "success", 5000);
-    this._favoriteAddInFlight = false;
-    this._requestRender();
-  }
 
-  async _removeFavorite(favoriteId: string): Promise<void> {
-    if (
-      !this._hass ||
-      !this._deviceId ||
-      !favoriteId ||
-      !this._config?.show_favorites
-    )
-      return;
-    if (this._favoriteRemoveInFlight) return;
-    this._favoriteRemoveInFlight = true;
-    this._pendingRemoveFavoriteId = favoriteId;
-    this._setStatus(this._localize("message.removing_favorite"), "info", 5000);
-    this._requestRender();
-    invalidateFavoritesCache(this);
-    try {
-      await this._hass.callService(DOMAIN, "remove_favorite", {
-        device_id: this._deviceId,
-        favorite_id: favoriteId,
-      });
-    } catch (err: unknown) {
-      this._setStatus(
-        this._errorMessage(err, "message.favorite_remove_failed"),
-        "warning",
-      );
-      this._pendingRemoveFavoriteId = null;
-      this._favoriteRemoveInFlight = false;
-      this._requestRender();
-      return;
+    // A replacement may have been created even when removing the original failed.
+    if (this._getActiveEntryId() === entryId) {
+      invalidateFavoritesCache(this, { resetRetryAfter: true });
+      await this._maybeLoadFavorites();
+      if (this._getActiveEntryId() === entryId) {
+        if (!failure && action.kind === "remove") {
+          if (this._favoritesError || this._selectedFavorite()) {
+            failure = this._localize(`message.${failed}`);
+          } else {
+            this._setInputValue("licensePlate", "");
+            this._setInputValue("favorite", "");
+          }
+        } else if (action.kind !== "remove") {
+          // A replacement can have a new ID. Only reselect an unambiguous match.
+          const matches = this._favorites.filter(
+            (item) =>
+              normalizePlateValue(item.license_plate) === licensePlate &&
+              (item.name?.trim() ?? "") === name,
+          );
+          if (matches.length === 1) {
+            this._selectedFavoriteValue = failure
+              ? ""
+              : favoriteOptionValue(matches[0]);
+          }
+        }
+        if (failure) {
+          this._setStatus(failure, "warning");
+        } else {
+          this._setStatus(
+            this._localize(`message.${succeeded}`),
+            "success",
+            5000,
+          );
+        }
+      }
     }
-    await this._maybeLoadFavorites();
-    this._favoriteRemoveInFlight = false;
+    this._favoriteWriteInFlight = false;
     this._requestRender();
   }
 
@@ -1436,9 +1331,9 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
     );
     this._setStartButtonSuccess();
     this._startInFlight = false;
+    this._selectedFavoriteValue = "";
     this._setInputValue("licensePlate", "");
     this._setInputValue("favorite", "");
-    this._scheduleFavoriteActionsUpdate();
     this._activeReservationsLoadedFor = null;
     const activeEntryId = this._getActiveEntryId();
     // The start service refreshed the coordinator before it returned.
@@ -1612,13 +1507,6 @@ class CityVisitorParkingNewReservationCard extends BaseLocalizedCard<CardConfig>
         this._setInputValue("endDateTime", formatDateTimeLocal(defaults.end));
       }
     }
-  }
-
-  async _applyFavoriteSelection(plate: string, name: string): Promise<void> {
-    this._setInputValue("favorite", name);
-    this._setInputValue("licensePlate", plate);
-    await this.updateComplete;
-    this._scheduleFavoriteActionsUpdate();
   }
 
   /**
