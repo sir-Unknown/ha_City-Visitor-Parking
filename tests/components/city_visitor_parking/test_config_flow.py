@@ -40,6 +40,7 @@ from custom_components.city_visitor_parking.models import ProviderConfig
 if TYPE_CHECKING:
     from types import ModuleType
 
+    from homeassistant.config_entries import ConfigFlowResult
     from homeassistant.core import HomeAssistant
     from pytest import LogCaptureFixture, MonkeyPatch
 
@@ -486,6 +487,60 @@ async def test_reauth_flow_invalid_auth(
     )
     assert result["type"] == "form"
     assert result["errors"]["base"] == "invalid_auth"
+
+
+def _suggested_username(result: ConfigFlowResult) -> object:
+    """Return the username suggested by a rendered credential form."""
+    schema = result["data_schema"]
+    assert schema is not None
+    key = next(k for k in schema.schema if k == CONF_USERNAME)
+    return key.description["suggested_value"] if key.description else None
+
+
+async def test_reauth_form_prefills_stored_username(hass: HomeAssistant) -> None:
+    """The reauth form starts with the username of the entry, not the password."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reauth", "entry_id": entry.entry_id},
+    )
+
+    assert result["type"] == "form"
+    assert _suggested_username(result) == "user"
+    assert all(
+        key.description is None
+        for key in result["data_schema"].schema
+        if key == CONF_PASSWORD
+    )
+
+
+async def test_reauth_retry_keeps_typed_username(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, pv_library: ModuleType
+) -> None:
+    """After a failed attempt the form shows the username that was typed."""
+    provider = AsyncMock()
+    provider.login.side_effect = pv_library.AuthError
+    client = AsyncMock()
+    client.get_provider.return_value = provider
+    monkeypatch.setattr(
+        "custom_components.city_visitor_parking.config_flow.async_create_client",
+        AsyncMock(return_value=client),
+    )
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reauth", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "typed", CONF_PASSWORD: "pass"}
+    )
+
+    assert result["errors"]["base"] == "invalid_auth"
+    assert _suggested_username(result) == "typed"
 
 
 async def test_reauth_missing_entry_aborts(hass: HomeAssistant) -> None:
