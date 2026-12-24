@@ -12,7 +12,9 @@ import probatio as vol
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import CONF_RESOURCE_TYPE_WS, LOVELACE_DATA
 from homeassistant.components.lovelace.resources import ResourceStorageCollection
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
 from homeassistant.const import CONF_ID, CONF_TYPE, CONF_URL, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -22,6 +24,7 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_when_setup
 from homeassistant.util import slugify
 from pycityvisitorparking import AuthError, NetworkError
@@ -71,6 +74,7 @@ from .version import async_get_versions, build_log_block
 from .websocket_api import async_setup_websocket
 
 if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry, ConfigEntryChange
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.typing import ConfigType
     from pycityvisitorparking.provider.base import BaseProvider
@@ -170,6 +174,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _LOGGER.debug("Setting up services and websocket API")
     await async_setup_services(hass)
     await async_setup_websocket(hass)
+
+    @callback
+    def _async_entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        """Remove the outage repair of an entry that is disabled.
+
+        Home Assistant only calls async_unload_entry for a loaded entry, while an
+        outage can also be reported by a setup that failed.
+        """
+        if entry.domain == DOMAIN and entry.disabled_by:
+            async_clear_outage(hass, entry)
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed)
     return True
 
 
@@ -452,8 +468,6 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
 ) -> bool:
     """Unload a City visitor parking config entry."""
-    if entry.disabled_by:
-        async_clear_outage(hass, entry)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

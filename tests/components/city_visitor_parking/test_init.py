@@ -279,22 +279,41 @@ async def test_refused_login_is_not_reported_as_outage(
 
 
 @pytest.mark.parametrize("action", ["disable", "remove"])
+@pytest.mark.parametrize(
+    "state",
+    [
+        config_entries.ConfigEntryState.LOADED,
+        config_entries.ConfigEntryState.SETUP_ERROR,
+        config_entries.ConfigEntryState.SETUP_RETRY,
+    ],
+)
 async def test_outage_issue_disappears_with_the_entry(
     hass: HomeAssistant,
     monkeypatch: MonkeyPatch,
     freezer: FrozenDateTimeFactory,
+    state: config_entries.ConfigEntryState,
     action: str,
 ) -> None:
-    """A disabled or removed entry leaves no issue behind."""
-    provider = _refusing_provider(monkeypatch, [None])
+    """A disabled or removed entry leaves no issue behind, also when not loaded."""
+    login_results: dict[config_entries.ConfigEntryState, list[Exception | None]] = {
+        config_entries.ConfigEntryState.LOADED: [None],
+        config_entries.ConfigEntryState.SETUP_ERROR: [ProviderError("500")],
+        config_entries.ConfigEntryState.SETUP_RETRY: [ServiceUnavailableError()] * 2,
+    }
+    provider = _refusing_provider(monkeypatch, login_results[state])
     entry = _create_entry()
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    provider.fetch_all.side_effect = ServiceUnavailableError()
-    await entry.runtime_data.coordinator.async_refresh()
-    freezer.tick(OUTAGE_ISSUE_DELAY)
-    await entry.runtime_data.coordinator.async_refresh()
+    if state is config_entries.ConfigEntryState.LOADED:
+        provider.fetch_all.side_effect = ServiceUnavailableError()
+        await entry.runtime_data.coordinator.async_refresh()
+        freezer.tick(OUTAGE_ISSUE_DELAY)
+        await entry.runtime_data.coordinator.async_refresh()
+    elif state is config_entries.ConfigEntryState.SETUP_RETRY:
+        freezer.tick(OUTAGE_ISSUE_DELAY)
+        await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is state
     assert _outage_issue(hass, entry) is not None
 
     if action == "disable":
