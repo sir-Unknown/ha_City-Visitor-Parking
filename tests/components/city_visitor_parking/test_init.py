@@ -50,7 +50,10 @@ from custom_components.city_visitor_parking.const import (
     DOMAIN,
     OUTAGE_ISSUE_DELAY,
 )
-from custom_components.city_visitor_parking.coordinator import outage_issue_id
+from custom_components.city_visitor_parking.coordinator import (
+    outage_issue_id,
+    permit_not_found_issue_id,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -324,6 +327,32 @@ async def test_outage_issue_disappears_with_the_entry(
         await hass.config_entries.async_remove(entry.entry_id)
 
     assert _outage_issue(hass, entry) is None
+
+
+@pytest.mark.parametrize("at_login", [True, False], ids=["setup_retry", "loaded"])
+async def test_permit_issue_disappears_when_the_entry_is_disabled(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, at_login: bool
+) -> None:
+    """A disabled entry leaves no repair about its permit, also when not loaded."""
+    gone = ProviderError("gone", error_code="permit_not_found")
+    # The coordinator signs in once more before it reports the missing permit.
+    provider = _refusing_provider(monkeypatch, [gone] if at_login else [None, None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    if not at_login:
+        provider.fetch_all.side_effect = gone
+        await entry.runtime_data.coordinator.async_refresh()
+    issues = ir.async_get(hass)
+    issue_id = permit_not_found_issue_id(entry.entry_id)
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    )
+
+    assert issues.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_async_setup_entry_network_error(

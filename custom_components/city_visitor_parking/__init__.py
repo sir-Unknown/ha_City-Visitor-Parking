@@ -177,13 +177,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     @callback
     def _async_entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
-        """Remove the outage repair of an entry that is disabled.
+        """Remove the repairs about a failing service or permit of a disabled entry.
 
-        Home Assistant only calls async_unload_entry for a loaded entry, while an
-        outage can also be reported by a setup that failed.
+        Home Assistant only calls async_unload_entry for a loaded entry, while
+        these repairs can also come from a setup that failed.
         """
         if entry.domain == DOMAIN and entry.disabled_by:
             async_clear_outage(hass, entry)
+            ir.async_delete_issue(
+                hass, DOMAIN, permit_not_found_issue_id(entry.entry_id)
+            )
 
     async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed)
     return True
