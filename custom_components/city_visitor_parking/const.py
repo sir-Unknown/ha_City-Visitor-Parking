@@ -113,6 +113,23 @@ same outage. Rejected again in the next cooldown window, it is treated as a
 credential problem so the reauth flow still starts.
 """
 
+AUTH_RETRY_DELAYS: Final = (
+    timedelta(minutes=5),
+    timedelta(minutes=10),
+    timedelta(minutes=20),
+)
+"""Wait before each automatic retry after a refused login asked for reauth.
+
+Together they cover a short block after too many requests. There are only a few,
+so a wrong password is not sent over and over again.
+"""
+
+OUTAGE_ISSUE_DELAY: Final = timedelta(minutes=10)
+"""How long updates must keep failing before a repair tells the user.
+
+A single failed update is common and recovers with the next one.
+"""
+
 AUTO_END_COOLDOWN: Final = timedelta(minutes=10)
 
 WEEKDAY_KEYS: Final[list[str]] = [

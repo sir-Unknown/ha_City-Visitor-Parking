@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 from pycityvisitorparking import (
     BALANCE_UNIT_EURO,
     BALANCE_UNIT_MINUTE,
@@ -32,7 +33,12 @@ from pycityvisitorparking.exceptions import (
     ServiceUnavailableError,
 )
 
-from .auth import async_provider_login, has_stored_credentials
+from .auth import (
+    async_clear_auth_retry,
+    async_provider_login,
+    async_schedule_auth_retry,
+    has_stored_credentials,
+)
 from .const import (
     AUTO_END_COOLDOWN,
     BALANCE_KIND_MONEY,
@@ -46,6 +52,7 @@ from .const import (
     ERROR_CODE_PERMIT_NOT_FOUND,
     ERROR_CODE_PROVIDER_REJECTED,
     IDLE_UPDATE_INTERVAL,
+    OUTAGE_ISSUE_DELAY,
     RELOGIN_COOLDOWN,
     RELOGIN_REJECTIONS_BEFORE_REAUTH,
     TRANSITION_BUFFER,
@@ -114,6 +121,47 @@ _BALANCE_KIND_BY_UNIT: Final[Mapping[str | None, BalanceKind]] = {
     BALANCE_UNIT_EURO: BALANCE_KIND_MONEY,
     BALANCE_UNIT_TIMES: BALANCE_KIND_TIMES,
 }
+
+
+# Start of the current outage per entry. Kept outside the coordinator, because every
+# setup attempt during an outage creates a new one.
+_OUTAGE_STARTS: Final[HassKey[dict[str, datetime]]] = HassKey(f"{DOMAIN}_outage_starts")
+
+
+def outage_issue_id(entry_id: str) -> str:
+    """Return the repair issue id for an entry whose service does not work."""
+    return f"service_not_working_{entry_id}"
+
+
+def async_create_outage_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Raise a repair issue: the parking service of the entry does not work."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        outage_issue_id(entry.entry_id),
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="service_not_working",
+        translation_placeholders={"name": entry.title},
+    )
+
+
+def async_report_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Record a failure of the service; raise the issue when it keeps failing.
+
+    Used by setup and by refreshes. A refused login is not reported here: that
+    already asks the user to sign in again.
+    """
+    now = dt_util.utcnow()
+    started = hass.data.setdefault(_OUTAGE_STARTS, {}).setdefault(entry.entry_id, now)
+    if now - started >= OUTAGE_ISSUE_DELAY:
+        async_create_outage_issue(hass, entry)
+
+
+def async_clear_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Forget the outage of an entry that works again, is disabled or is removed."""
+    hass.data.get(_OUTAGE_STARTS, {}).pop(entry.entry_id, None)
+    ir.async_delete_issue(hass, DOMAIN, outage_issue_id(entry.entry_id))
 
 
 def permit_not_found_issue_id(entry_id: str) -> str:
@@ -212,12 +260,10 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 len(favorites or []),
                 len(targets or []),
             )
-            if self._unavailable_logged:
-                _LOGGER.info("Visitor parking data is available again")
-                self._unavailable_logged = False
-            self._async_delete_permit_issue()
+            self._async_clear_failures()
         except AuthError as err:
             self._log_unavailable_once()
+            async_schedule_auth_retry(self.hass, self._entry)
             _LOGGER.debug(
                 "%s",
                 build_log_block(
@@ -260,7 +306,7 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 # instead of leaving the entities unavailable without a reason.
                 async_create_permit_issue(self.hass, self._entry)
                 raise UpdateFailed("Permit is no longer available") from err
-            raise UpdateFailed("API communication error") from err
+            raise self._outage_failure("API communication error") from err
         except Exception as err:  # Allowed in background tasks
             self._log_unavailable_once()
             _LOGGER.debug(
@@ -280,7 +326,7 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                     pycvp_version=pycvp_version,
                 ),
             )
-            raise UpdateFailed("Unexpected error") from err
+            raise self._outage_failure("Unexpected error") from err
 
         self._check_provider_permit(permit)
         balances = _normalize_balances(permit)
@@ -343,6 +389,20 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
 
         await self._async_maybe_auto_end(data)
         return data
+
+    def _outage_failure(self, message: str) -> UpdateFailed:
+        """Record that the service failed and return the update failure to raise."""
+        async_report_outage(self.hass, self._entry)
+        return UpdateFailed(message)
+
+    def _async_clear_failures(self) -> None:
+        """Undo what earlier failed updates reported or scheduled."""
+        if self._unavailable_logged:
+            _LOGGER.info("Visitor parking data is available again")
+            self._unavailable_logged = False
+        self._async_delete_permit_issue()
+        async_clear_outage(self.hass, self._entry)
+        async_clear_auth_retry(self.hass, self._entry)
 
     async def async_call_with_relogin[T](
         self, operation: Callable[[], Awaitable[T]]

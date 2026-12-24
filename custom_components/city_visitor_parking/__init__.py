@@ -30,7 +30,11 @@ from pycityvisitorparking.exceptions import (
     ServiceUnavailableError,
 )
 
-from .auth import async_provider_login
+from .auth import (
+    async_clear_auth_retry,
+    async_provider_login,
+    async_schedule_auth_retry,
+)
 from .client import async_create_client
 from .config_flow import async_load_providers, build_unique_id
 from .const import (
@@ -53,7 +57,10 @@ from .const import (
 )
 from .coordinator import (
     CityVisitorParkingCoordinator,
+    async_clear_outage,
+    async_create_outage_issue,
     async_create_permit_issue,
+    async_report_outage,
     permit_not_found_issue_id,
 )
 from .helpers import get_attr, normalize_override_windows, normalize_parking_area_ids
@@ -320,8 +327,10 @@ async def async_setup_entry(
     try:
         await async_provider_login(entry, provider)
     except AuthError as err:
+        async_schedule_auth_retry(hass, entry)
         raise ConfigEntryAuthFailed from err
     except (NetworkError, ServiceUnavailableError) as err:
+        async_report_outage(hass, entry)
         raise ConfigEntryNotReady from err
     except PyCityVisitorParkingError as err:
         if err.error_code == ERROR_CODE_PERMIT_NOT_FOUND:
@@ -330,6 +339,8 @@ async def async_setup_entry(
             # the entry recovers when the permit is active again.
             async_create_permit_issue(hass, entry)
             raise ConfigEntryNotReady from err
+        # Home Assistant does not retry this one, so tell the user right away.
+        async_create_outage_issue(hass, entry)
         raise ConfigEntryError from err
 
     await _async_replace_login_code_permit_id(hass, entry, provider)
@@ -441,13 +452,17 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
 ) -> bool:
     """Unload a City visitor parking config entry."""
+    if entry.disabled_by:
+        async_clear_outage(hass, entry)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(
     hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
 ) -> None:
-    """Remove the entry's repair issue when the entry is deleted."""
+    """Remove the entry's repair issues and login retry when it is deleted."""
+    async_clear_auth_retry(hass, entry)
+    async_clear_outage(hass, entry)
     ir.async_delete_issue(hass, DOMAIN, permit_not_found_issue_id(entry.entry_id))
     ir.async_delete_issue(hass, DOMAIN, permit_id_replaced_issue_id(entry.entry_id))
 

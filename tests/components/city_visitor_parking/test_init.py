@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -24,14 +25,22 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pycityvisitorparking.exceptions import ServiceUnavailableError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pycityvisitorparking.exceptions import (
+    AuthError,
+    ProviderError,
+    ServiceUnavailableError,
+)
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 import custom_components.city_visitor_parking as init_module
 from custom_components.city_visitor_parking.config_flow import (
     CityVisitorParkingConfigFlow,
 )
 from custom_components.city_visitor_parking.const import (
+    AUTH_RETRY_DELAYS,
     CONF_AUTO_END,
     CONF_FAVORITE_PARKING_AREAS,
     CONF_MUNICIPALITY,
@@ -39,12 +48,15 @@ from custom_components.city_visitor_parking.const import (
     CONF_PERMIT_ID,
     CONF_PROVIDER_ID,
     DOMAIN,
+    OUTAGE_ISSUE_DELAY,
 )
+from custom_components.city_visitor_parking.coordinator import outage_issue_id
 
 if TYPE_CHECKING:
     from types import ModuleType
 
     from aiohttp import ClientSession
+    from freezegun.api import FrozenDateTimeFactory
     from homeassistant.core import HomeAssistant
     from pytest import LogCaptureFixture, MonkeyPatch
 
@@ -67,6 +79,232 @@ async def test_async_setup_entry_auth_error(
 
     with pytest.raises(ConfigEntryAuthFailed):
         await init_module.async_setup_entry(hass, entry)
+
+
+def _refusing_provider(
+    monkeypatch: MonkeyPatch, login_results: list[Exception | None]
+) -> AsyncMock:
+    """Return a provider whose logins end in the given results, in order."""
+    provider = AsyncMock()
+    provider.login.side_effect = login_results
+    provider.fetch_all.return_value = ({"id": "permit", "paid_hours": []}, [], [], [])
+    client = AsyncMock()
+    client.get_provider.return_value = provider
+    monkeypatch.setattr(
+        init_module, "async_create_client", AsyncMock(return_value=client)
+    )
+    return provider
+
+
+async def _advance(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delay: timedelta
+) -> None:
+    """Move time past a retry delay and let the retry finish."""
+    freezer.tick(delay + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_refused_login_recovers_by_itself(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """A login refused at startup is retried and the reauth request disappears."""
+    provider = _refusing_provider(monkeypatch, [AuthError(), None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert list(entry.async_get_active_flows(hass, {config_entries.SOURCE_REAUTH}))
+
+    await _advance(hass, freezer, AUTH_RETRY_DELAYS[0])
+
+    assert provider.login.await_count == len([AuthError, None])
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert not list(entry.async_get_active_flows(hass, {config_entries.SOURCE_REAUTH}))
+
+
+async def test_refused_login_while_running_recovers_by_itself(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """An auth failure stops polling, so a loaded entry is retried as well."""
+    provider = _refusing_provider(monkeypatch, [None, AuthError(), None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    working = provider.fetch_all.return_value
+    provider.fetch_all.side_effect = AuthError()
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert list(entry.async_get_active_flows(hass, {config_entries.SOURCE_REAUTH}))
+
+    provider.fetch_all.side_effect = None
+    provider.fetch_all.return_value = working
+    await _advance(hass, freezer, AUTH_RETRY_DELAYS[0])
+
+    assert entry.runtime_data.coordinator.last_update_success is True
+    assert not list(entry.async_get_active_flows(hass, {config_entries.SOURCE_REAUTH}))
+
+
+async def test_wrong_password_is_retried_a_limited_number_of_times(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """Retries stop, also when another provider error comes in between."""
+    results: list[Exception | None] = [AuthError(), ProviderError("500")]
+    results += [AuthError()] * len(AUTH_RETRY_DELAYS)
+    provider = _refusing_provider(monkeypatch, results)
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    for attempt, delay in enumerate(AUTH_RETRY_DELAYS, start=1):
+        await _advance(hass, freezer, delay)
+        assert provider.login.await_count == 1 + attempt
+
+    await _advance(hass, freezer, timedelta(days=1))
+    assert provider.login.await_count == 1 + len(AUTH_RETRY_DELAYS)
+    # The user can still sign in.
+    assert list(entry.async_get_active_flows(hass, {config_entries.SOURCE_REAUTH}))
+
+
+@pytest.mark.parametrize("action", ["disable", "remove", "reload"])
+async def test_refused_login_is_not_retried_when_no_longer_needed(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+    action: str,
+) -> None:
+    """A disabled, removed or already working entry is left alone."""
+    provider = _refusing_provider(monkeypatch, [AuthError(), None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    if action == "disable":
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+    elif action == "remove":
+        await hass.config_entries.async_remove(entry.entry_id)
+    else:
+        assert await hass.config_entries.async_reload(entry.entry_id)
+    logins = provider.login.await_count
+
+    await _advance(hass, freezer, AUTH_RETRY_DELAYS[0])
+
+    assert provider.login.await_count == logins
+
+
+def _outage_issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    """Return the repair issue that says the service of the entry does not work."""
+    return ir.async_get(hass).async_get_issue(DOMAIN, outage_issue_id(entry.entry_id))
+
+
+async def test_lasting_outage_raises_an_issue_until_recovery(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """One failed update stays quiet; a lasting outage is reported, also by setup."""
+    provider = _refusing_provider(monkeypatch, [None, ServiceUnavailableError(), None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    provider.fetch_all.side_effect = ServiceUnavailableError()
+    await entry.runtime_data.coordinator.async_refresh()
+    assert _outage_issue(hass, entry) is None
+
+    # A restart of the entry during the outage does not restart the clock.
+    freezer.tick(OUTAGE_ISSUE_DELAY)
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    issue = _outage_issue(hass, entry)
+    assert issue is not None
+    assert issue.translation_placeholders == {"name": entry.title}
+
+    provider.fetch_all.side_effect = None
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert _outage_issue(hass, entry) is None
+
+
+async def test_short_outages_do_not_add_up(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """A working update in between starts the clock again."""
+    provider = _refusing_provider(monkeypatch, [None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data.coordinator
+
+    for error in (ServiceUnavailableError(), None, ServiceUnavailableError()):
+        provider.fetch_all.side_effect = error
+        await coordinator.async_refresh()
+        freezer.tick(OUTAGE_ISSUE_DELAY)
+
+    assert _outage_issue(hass, entry) is None
+
+
+async def test_setup_failure_without_retry_is_reported_right_away(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """Nothing tries again after this error, so the user must hear about it."""
+    _refusing_provider(monkeypatch, [ProviderError("500")])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert _outage_issue(hass, entry) is not None
+
+
+async def test_refused_login_is_not_reported_as_outage(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """A refused login already asks the user to sign in again."""
+    _refusing_provider(monkeypatch, [AuthError()])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _outage_issue(hass, entry) is None
+
+
+@pytest.mark.parametrize("action", ["disable", "remove"])
+async def test_outage_issue_disappears_with_the_entry(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+    action: str,
+) -> None:
+    """A disabled or removed entry leaves no issue behind."""
+    provider = _refusing_provider(monkeypatch, [None])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    provider.fetch_all.side_effect = ServiceUnavailableError()
+    await entry.runtime_data.coordinator.async_refresh()
+    freezer.tick(OUTAGE_ISSUE_DELAY)
+    await entry.runtime_data.coordinator.async_refresh()
+    assert _outage_issue(hass, entry) is not None
+
+    if action == "disable":
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+    else:
+        await hass.config_entries.async_remove(entry.entry_id)
+
+    assert _outage_issue(hass, entry) is None
 
 
 async def test_async_setup_entry_network_error(
