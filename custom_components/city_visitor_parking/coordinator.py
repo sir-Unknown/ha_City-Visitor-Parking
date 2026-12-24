@@ -133,8 +133,16 @@ def outage_issue_id(entry_id: str) -> str:
     return f"service_not_working_{entry_id}"
 
 
-def async_create_outage_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Raise a repair issue: the parking service of the entry does not work."""
+def async_report_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Record a failure of the service; raise the issue when it keeps failing.
+
+    Used by setup and by refreshes. A refused login is not reported here: that
+    already asks the user to sign in again.
+    """
+    now = dt_util.utcnow()
+    started = hass.data.setdefault(_OUTAGE_STARTS, {}).setdefault(entry.entry_id, now)
+    if now - started < OUTAGE_ISSUE_DELAY:
+        return
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -144,18 +152,6 @@ def async_create_outage_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
         translation_key="service_not_working",
         translation_placeholders={"name": entry.title},
     )
-
-
-def async_report_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Record a failure of the service; raise the issue when it keeps failing.
-
-    Used by setup and by refreshes. A refused login is not reported here: that
-    already asks the user to sign in again.
-    """
-    now = dt_util.utcnow()
-    started = hass.data.setdefault(_OUTAGE_STARTS, {}).setdefault(entry.entry_id, now)
-    if now - started >= OUTAGE_ISSUE_DELAY:
-        async_create_outage_issue(hass, entry)
 
 
 def async_clear_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:

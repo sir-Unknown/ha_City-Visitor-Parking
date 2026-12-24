@@ -27,10 +27,10 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_when_setup
 from homeassistant.util import slugify
-from pycityvisitorparking import AuthError, NetworkError
+from pycityvisitorparking import AuthError
 from pycityvisitorparking.exceptions import (
     PyCityVisitorParkingError,
-    ServiceUnavailableError,
+    ValidationError,
 )
 
 from .auth import (
@@ -61,7 +61,6 @@ from .const import (
 from .coordinator import (
     CityVisitorParkingCoordinator,
     async_clear_outage,
-    async_create_outage_issue,
     async_create_permit_issue,
     async_report_outage,
     permit_not_found_issue_id,
@@ -348,19 +347,20 @@ async def async_setup_entry(
     except AuthError as err:
         async_schedule_auth_retry(hass, entry)
         raise ConfigEntryAuthFailed from err
-    except (NetworkError, ServiceUnavailableError) as err:
-        async_report_outage(hass, entry)
-        raise ConfigEntryNotReady from err
     except PyCityVisitorParkingError as err:
         if err.error_code == ERROR_CODE_PERMIT_NOT_FOUND:
             # A provider may reject the entry's permit at login already. Handle it
             # like a refresh that finds the permit gone: a repair, and retries, so
             # the entry recovers when the permit is active again.
             async_create_permit_issue(hass, entry)
-            raise ConfigEntryNotReady from err
-        # Home Assistant does not retry this one, so tell the user right away.
-        async_create_outage_issue(hass, entry)
-        raise ConfigEntryError from err
+        elif isinstance(err, ValidationError):
+            # The entry's own settings are not accepted; trying again cannot help.
+            raise ConfigEntryError from err
+        else:
+            # Any other failure may be temporary, such as an outage or too many
+            # requests. Home Assistant waits longer between each new attempt.
+            async_report_outage(hass, entry)
+        raise ConfigEntryNotReady from err
 
     await _async_replace_login_code_permit_id(hass, entry, provider)
 

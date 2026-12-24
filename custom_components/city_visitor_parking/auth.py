@@ -66,8 +66,8 @@ def async_schedule_auth_retry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             return
         retry.attempts += 1
         await hass.config_entries.async_reload(entry.entry_id)
-        # Another provider error can also end setup for good; keep the remaining
-        # retries going then. A refused login has already scheduled the next one.
+        # Another error can also end setup for good; keep the remaining retries
+        # going then. A refused login has already scheduled the next one.
         if entry.state is ConfigEntryState.SETUP_ERROR and retry.cancel is None:
             async_schedule_auth_retry(hass, entry)
 

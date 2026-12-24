@@ -28,7 +28,9 @@ from homeassistant.helpers import issue_registry as ir
 from pycityvisitorparking.exceptions import (
     AuthError,
     ProviderError,
+    RateLimitError,
     ServiceUnavailableError,
+    ValidationError,
 )
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -155,8 +157,8 @@ async def test_refused_login_while_running_recovers_by_itself(
 async def test_wrong_password_is_retried_a_limited_number_of_times(
     hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Retries stop, also when another provider error comes in between."""
-    results: list[Exception | None] = [AuthError(), ProviderError("500")]
+    """Retries stop, also when another error that ends setup comes in between."""
+    results: list[Exception | None] = [AuthError(), ValidationError("invalid")]
     results += [AuthError()] * len(AUTH_RETRY_DELAYS)
     provider = _refusing_provider(monkeypatch, results)
     entry = _create_entry()
@@ -255,17 +257,39 @@ async def test_short_outages_do_not_add_up(
     assert _outage_issue(hass, entry) is None
 
 
-async def test_setup_failure_without_retry_is_reported_right_away(
-    hass: HomeAssistant, monkeypatch: MonkeyPatch
+@pytest.mark.parametrize("error", [ProviderError("500"), RateLimitError("429")])
+async def test_temporary_login_error_at_startup_recovers_by_itself(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
 ) -> None:
-    """Nothing tries again after this error, so the user must hear about it."""
-    _refusing_provider(monkeypatch, [ProviderError("500")])
+    """Setup is tried again after a failed login, without a reload by the user."""
+    provider = _refusing_provider(monkeypatch, [error, None])
     entry = _create_entry()
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+
+    await _advance(hass, freezer, timedelta(minutes=1))
+
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert provider.login.await_count == len([error, None])
+
+
+async def test_invalid_settings_are_not_reported_as_outage(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, freezer: FrozenDateTimeFactory
+) -> None:
+    """Settings that are not accepted stop setup; the service itself works."""
+    provider = _refusing_provider(monkeypatch, [ValidationError("invalid")])
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await _advance(hass, freezer, OUTAGE_ISSUE_DELAY)
 
     assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
-    assert _outage_issue(hass, entry) is not None
+    assert provider.login.await_count == 1
+    assert _outage_issue(hass, entry) is None
 
 
 async def test_refused_login_is_not_reported_as_outage(
@@ -286,7 +310,6 @@ async def test_refused_login_is_not_reported_as_outage(
     "state",
     [
         config_entries.ConfigEntryState.LOADED,
-        config_entries.ConfigEntryState.SETUP_ERROR,
         config_entries.ConfigEntryState.SETUP_RETRY,
     ],
 )
@@ -300,7 +323,6 @@ async def test_outage_issue_disappears_with_the_entry(
     """A disabled or removed entry leaves no issue behind, also when not loaded."""
     login_results: dict[config_entries.ConfigEntryState, list[Exception | None]] = {
         config_entries.ConfigEntryState.LOADED: [None],
-        config_entries.ConfigEntryState.SETUP_ERROR: [ProviderError("500")],
         config_entries.ConfigEntryState.SETUP_RETRY: [ServiceUnavailableError()] * 2,
     }
     provider = _refusing_provider(monkeypatch, login_results[state])
@@ -395,15 +417,15 @@ async def test_async_setup_entry_service_unavailable(
         await init_module.async_setup_entry(hass, entry)
 
 
-async def test_async_setup_entry_provider_error(
+async def test_async_setup_entry_validation_error(
     hass: HomeAssistant, monkeypatch: MonkeyPatch, pv_library: ModuleType
 ) -> None:
-    """Provider errors should raise ConfigEntryError."""
+    """Settings the provider does not accept should raise ConfigEntryError."""
     entry = _create_entry()
     entry.add_to_hass(hass)
 
     provider = AsyncMock()
-    provider.login.side_effect = pv_library.ProviderError
+    provider.login.side_effect = pv_library.ValidationError
     client = AsyncMock()
     client.get_provider.return_value = provider
 
