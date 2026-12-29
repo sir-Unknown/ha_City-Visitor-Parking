@@ -7,7 +7,7 @@ import math
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast, override
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
@@ -79,7 +79,6 @@ from .version import async_get_versions, build_log_block
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
     from pycityvisitorparking import Favorite as ProviderFavorite
     from pycityvisitorparking import Permit
@@ -87,6 +86,7 @@ if TYPE_CHECKING:
     from pycityvisitorparking.provider.base import BaseProvider as ProviderProtocol
 
     from .models import BalanceKind
+    from .runtime_data import CityVisitorParkingConfigEntry
 else:
 
     class ProviderProtocol(Protocol):
@@ -133,7 +133,9 @@ def outage_issue_id(entry_id: str) -> str:
     return f"service_not_working_{entry_id}"
 
 
-def async_report_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_report_outage(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
+) -> None:
     """Record a failure of the service; raise the issue when it keeps failing.
 
     Used by setup and by refreshes. A refused login is not reported here: that
@@ -154,7 +156,9 @@ def async_report_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
 
 
-def async_clear_outage(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_clear_outage(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
+) -> None:
     """Forget the outage of an entry that works again, is disabled or is removed."""
     hass.data.get(_OUTAGE_STARTS, {}).pop(entry.entry_id, None)
     ir.async_delete_issue(hass, DOMAIN, outage_issue_id(entry.entry_id))
@@ -165,7 +169,9 @@ def permit_not_found_issue_id(entry_id: str) -> str:
     return f"permit_not_found_{entry_id}"
 
 
-def async_create_permit_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_create_permit_issue(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
+) -> None:
     """Raise a repair issue: the entry's permit is gone from the account.
 
     Used by setup (a provider may reject the permit at login) and by refreshes.
@@ -189,7 +195,7 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         hass: HomeAssistant,
         *,
         provider: ProviderProtocol,
-        config_entry: ConfigEntry,
+        config_entry: CityVisitorParkingConfigEntry,
         permit_id: str,
         auto_end_state: AutoEndState,
     ) -> None:
@@ -209,12 +215,13 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         # the entry's runtime data; see ``_apply_remembered_parking_areas``.
         self.reservation_parking_areas: dict[str, str] = {}
         self._unavailable_logged: bool = False
-        self._entry: ConfigEntry = config_entry
+        self._entry: CityVisitorParkingConfigEntry = config_entry
         self._last_relogin: datetime | None = None
         self._relogin_rejections: int = 0
         # Whether the provider's permit is the entry's permit; None until known.
         self.permit_matches_entry: bool | None = None
 
+    @override
     async def _async_update_data(self) -> CoordinatorData:
         """Fetch data from the API and normalize it."""
         ha_cvp_version, pycvp_version = await async_get_versions(self.hass)
@@ -380,7 +387,7 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         )
 
         next_interval = self._compute_next_interval(data, now)
-        current_interval: timedelta | None = self.update_interval  # type: ignore[has-type]
+        current_interval: timedelta | None = self.update_interval
         if next_interval != current_interval:
             _LOGGER.debug(
                 "Adaptive interval for %s: %s → %s",
@@ -388,7 +395,7 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 current_interval,
                 next_interval,
             )
-            self.update_interval = next_interval  # type: ignore[has-type]
+            self.update_interval = next_interval
 
         await self._async_maybe_auto_end(data)
         return data
@@ -873,7 +880,7 @@ def _normalize_balance_amount(raw: object) -> float | None:
 
 
 def normalize_reservations(
-    reservations: Iterable[ProviderReservation],
+    reservations: Iterable[ProviderReservation] | None,
 ) -> list[Reservation]:
     """Normalize reservation entries to Reservation objects."""
     normalized: list[Reservation] = []
@@ -901,7 +908,7 @@ def normalize_reservations(
 
 
 def _normalize_favorites(
-    favorites: Iterable[ProviderFavorite],
+    favorites: Iterable[ProviderFavorite] | None,
 ) -> list[CoordinatorFavorite]:
     """Normalize favorite entries to Favorite objects."""
     normalized: list[CoordinatorFavorite] = []

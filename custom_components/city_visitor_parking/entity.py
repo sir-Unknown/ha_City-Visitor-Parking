@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import ATTR_ATTRIBUTION
@@ -64,6 +64,7 @@ class CityVisitorParkingEntity(
     # Same override as CoordinatorEntity.available; HA's metaclass handles the
     # property-over-cached_property shadowing that pyright reports.
     @property
+    @override
     def available(self) -> bool:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return if entity is available.
 
@@ -79,11 +80,13 @@ class CityVisitorParkingEntity(
         """Update entity state from coordinator data. Override in subclasses."""
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Update entity state and availability."""
         self._update_from_coordinator()
         super()._handle_coordinator_update()
 
+    @override
     async def async_update(self) -> None:
         """Update the entity via the coordinator."""
         if not self.enabled:

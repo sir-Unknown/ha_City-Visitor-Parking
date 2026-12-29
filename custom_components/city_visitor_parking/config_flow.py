@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date, time
 from functools import partial
 from importlib import resources
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, cast, override
 
 import probatio as vol
 import yaml
@@ -63,7 +63,10 @@ from .time_windows import format_paid_week
 from .version import async_get_versions, build_log_block
 
 if TYPE_CHECKING:
-    from .runtime_data import CityVisitorParkingRuntimeData
+    from .runtime_data import (
+        CityVisitorParkingConfigEntry,
+        CityVisitorParkingRuntimeData,
+    )
 
 SECTION_OPERATING_TIMES: Final[str] = "operating_times"
 SECTION_FREE_DATES: Final[str] = "free_parking_dates"
@@ -97,7 +100,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
 
     # Set by the user and reauth steps before anything reads them.
     _provider_config: ProviderConfig
-    _reauth_entry: config_entries.ConfigEntry
+    _reauth_entry: CityVisitorParkingConfigEntry
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -106,6 +109,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         # Permit id -> selector label of the permits offered in the permit step.
         self._permit_options: dict[str, str] = {}
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, object] | None = None
     ) -> config_entries.ConfigFlowResult:
@@ -159,7 +163,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
             ),
         )
 
-    def _entry_from_context(self) -> config_entries.ConfigEntry | None:
+    def _entry_from_context(self) -> CityVisitorParkingConfigEntry | None:
         """Return the config entry referenced by the flow context, or None."""
         entry_id = self.context.get("entry_id")
         if not isinstance(entry_id, str):
@@ -503,8 +507,9 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
 
     @staticmethod
     @callback
+    @override
     def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
+        config_entry: CityVisitorParkingConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Return the options flow handler."""
         return CityVisitorParkingOptionsFlow(config_entry)
@@ -513,9 +518,9 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
 class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
     """Handle options for City visitor parking."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+    def __init__(self, config_entry: CityVisitorParkingConfigEntry) -> None:
         """Initialize options flow."""
-        self._config_entry: config_entries.ConfigEntry = config_entry
+        self._config_entry: CityVisitorParkingConfigEntry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, object] | None = None

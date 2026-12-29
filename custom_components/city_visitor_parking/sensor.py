@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
@@ -181,6 +181,7 @@ class ActiveReservationsSensor(CityVisitorParkingEntity):
     _attr_translation_key: str | None = "active_reservations"
     _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         data = self.coordinator.data
@@ -210,6 +211,7 @@ class FutureReservationsSensor(CityVisitorParkingEntity):
     _attr_translation_key: str | None = "future_reservations"
     _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         now = dt_util.utcnow()
@@ -230,6 +232,7 @@ class _BalanceSensor(CityVisitorParkingEntity):
     _balance_kind: BalanceKind
 
     @property
+    @override
     def available(self) -> bool:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return if the coordinator is healthy and the permit has this balance."""
         return (
@@ -237,6 +240,7 @@ class _BalanceSensor(CityVisitorParkingEntity):
             and self.coordinator.data.balance(self._balance_kind) is not None
         )
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         data = self.coordinator.data
@@ -245,7 +249,7 @@ class _BalanceSensor(CityVisitorParkingEntity):
             return
         next_end_time = _next_end_time(data)
         active_count = len(data.active_reservations)
-        attributes: dict[str, object] = dict(self._attr_extra_state_attributes or {})  # type: ignore[has-type]
+        attributes: dict[str, object] = dict(self._attr_extra_state_attributes or {})
         attributes.update(
             {
                 "active_reservations": active_count,
@@ -276,6 +280,7 @@ class RemainingTimeBalanceSensor(_BalanceSensor):
     _attr_suggested_display_precision: int | None = 2
     _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
+    @override
     def _native_balance_value(self, amount: float) -> float:
         """Return the balance minutes as hours."""
         return round(amount / 60, 2)
@@ -304,6 +309,7 @@ class RemainingUsesSensor(_BalanceSensor):
     _attr_suggested_display_precision: int | None = 0
     _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
+    @override
     def _native_balance_value(self, amount: float) -> float:
         """Return the number of uses, as an integer when it is whole."""
         return _as_count_value(amount)
@@ -341,6 +347,7 @@ class PaidParkingSensor(_PaidParkingWindowSensor):
     # Home Assistant reads the list and never changes it.
     _attr_options: list[str] | None = [STATE_PAID, STATE_FREE]  # noqa: RUF012
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         source = self._parking_area_source()
@@ -355,7 +362,7 @@ class PaidParkingSensor(_PaidParkingWindowSensor):
             now,
         )
         provider_next_window = current_or_next_window(paid_hours, now)
-        attributes: dict[str, object] = dict(self._attr_extra_state_attributes or {})  # type: ignore[has-type]
+        attributes: dict[str, object] = dict(self._attr_extra_state_attributes or {})
         attributes.update(
             {
                 "is_paid_now": availability.is_paid_now,
@@ -386,6 +393,7 @@ class ProviderPaidParkingStartSensor(_PaidParkingWindowSensor):
     _attr_entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default: bool = False
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         source = self._parking_area_source()
@@ -404,6 +412,7 @@ class ProviderPaidParkingEndSensor(_PaidParkingWindowSensor):
     _attr_entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default: bool = False
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         source = self._parking_area_source()
@@ -420,6 +429,7 @@ class PaidParkingStartSensor(_PaidParkingWindowSensor):
     _attr_translation_key: str | None = "paid_parking_start"
     _attr_device_class: SensorDeviceClass | None = SensorDeviceClass.TIMESTAMP
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         source = self._parking_area_source()
@@ -440,6 +450,7 @@ class PaidParkingEndSensor(_PaidParkingWindowSensor):
     _attr_translation_key: str | None = "paid_parking_end"
     _attr_device_class: SensorDeviceClass | None = SensorDeviceClass.TIMESTAMP
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         source = self._parking_area_source()
@@ -479,6 +490,7 @@ class _ParkingAreaSensor(_PaidParkingWindowSensor):
         )
 
     @property
+    @override
     def available(self) -> bool:  # pyright: ignore[reportIncompatibleVariableOverride]
         """Return if the coordinator is healthy and the parking area still exists."""
         return super().available and self._parking_area() is not None
@@ -487,6 +499,7 @@ class _ParkingAreaSensor(_PaidParkingWindowSensor):
         """Return this sensor's parking area from the coordinator data."""
         return self.coordinator.data.parking_area(self._parking_area_id)
 
+    @override
     def _parking_area_source(
         self,
     ) -> tuple[tuple[TimeRange, ...], PaidParkingStatus] | None:
@@ -552,6 +565,7 @@ class FavoritesSensor(CityVisitorParkingEntity):
     _attr_translation_key: str | None = "favorites"
     _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
+    @override
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
         self._attr_native_value = len(self.coordinator.data.favorites)

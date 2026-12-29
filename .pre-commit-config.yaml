@@ -59,11 +59,17 @@ repos:
     hooks:
       - id: mypy
         name: mypy
-        entry: bash scripts/run-python-tool.sh mypy
+        entry: bash scripts/run-python-tool.sh mypy custom_components/city_visitor_parking
+        language: system
+        pass_filenames: false
+        files: ^(custom_components/.+\.(py|pyi)|pyproject\.toml)$
+      - id: mypy-tests
+        name: mypy (tests)
+        entry: bash scripts/run-python-tool.sh mypy --follow-imports=skip
         language: system
         require_serial: true
         types_or: [python, pyi]
-        files: ^(custom_components|tests)/.+\.(py|pyi)$
+        files: ^tests/.+\.(py|pyi)$
       - id: pyright
         name: pyright
         entry: bash scripts/run-python-tool.sh pyright

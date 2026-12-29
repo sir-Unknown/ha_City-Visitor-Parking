@@ -170,7 +170,7 @@ def build_reservations_payload(
 
 
 def normalize_favorites(
-    favorites: Iterable[ProviderFavorite],
+    favorites: Iterable[ProviderFavorite] | None,
 ) -> list[dict[str, str]]:
     """Normalize favorites to a JSON-serializable structure."""
     normalized: list[dict[str, str]] = []

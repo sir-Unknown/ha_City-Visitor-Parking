@@ -56,13 +56,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Mapping
     from typing import Any
 
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
     from homeassistant.util.json import JsonValueType
     from pycityvisitorparking import Reservation as ProviderReservation
 
     from .models import CoordinatorData
-    from .runtime_data import CityVisitorParkingRuntimeData
+    from .runtime_data import (
+        CityVisitorParkingConfigEntry,
+        CityVisitorParkingRuntimeData,
+    )
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1326,7 +1328,7 @@ def _runtime_from_call(call: ServiceCall) -> CityVisitorParkingRuntimeData:
     return entry.runtime_data
 
 
-def _entry_from_call(call: ServiceCall) -> ConfigEntry:
+def _entry_from_call(call: ServiceCall) -> CityVisitorParkingConfigEntry:
     """Resolve the loaded config entry that owns the targeted device."""
     _, entry = service.async_get_device_and_config_entry(
         call.hass,
@@ -1369,13 +1371,13 @@ async def _async_refresh_runtime_data(
             type(err).__name__,
             err,
         )
-        if runtime.coordinator.data:
-            stale = True
-        else:
+        # None until the first successful update, although its type does not say so.
+        if cast("CoordinatorData | None", runtime.coordinator.data) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key=translation_key,
             ) from err
+        stale = True
 
     if not runtime.coordinator.last_update_success:
         reason = runtime.coordinator.last_exception
@@ -1386,13 +1388,7 @@ async def _async_refresh_runtime_data(
             type(reason).__name__ if reason else "Unknown",
             reason,
         )
-        if runtime.coordinator.data:
-            stale = True
-        else:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key=translation_key,
-            )
+        stale = True
 
     coordinator_data = cast("CoordinatorData | None", runtime.coordinator.data)
     if coordinator_data is None:
