@@ -214,7 +214,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
         # Parking area per reservation ID chosen when the entry started it, shared with
         # the entry's runtime data; see ``_apply_remembered_parking_areas``.
         self.reservation_parking_areas: dict[str, str] = {}
-        self._unavailable_logged: bool = False
         self._entry: CityVisitorParkingConfigEntry = config_entry
         self._last_relogin: datetime | None = None
         self._relogin_rejections: int = 0
@@ -265,7 +264,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
             )
             self._async_clear_failures()
         except AuthError as err:
-            self._log_unavailable_once()
             async_schedule_auth_retry(self.hass, self._entry)
             _LOGGER.debug(
                 "%s",
@@ -289,7 +287,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 str(err), translation_domain=DOMAIN, translation_key="login_refused"
             ) from err
         except (NetworkError, PyCityVisitorParkingError) as err:
-            self._log_unavailable_once()
             _LOGGER.debug(
                 "%s",
                 build_log_block(
@@ -318,7 +315,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 ) from err
             raise self._outage_failure("API communication error") from err
         except Exception as err:  # Allowed in background tasks
-            self._log_unavailable_once()
             _LOGGER.debug(
                 "%s",
                 build_log_block(
@@ -409,9 +405,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
 
     def _async_clear_failures(self) -> None:
         """Undo what earlier failed updates reported or scheduled."""
-        if self._unavailable_logged:
-            _LOGGER.info("Visitor parking data is available again")
-            self._unavailable_logged = False
         self._async_delete_permit_issue()
         async_clear_outage(self.hass, self._entry)
         async_clear_auth_retry(self.hass, self._entry)
@@ -599,13 +592,6 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
     def _options(self) -> Mapping[str, object]:
         """Return options from the config entry."""
         return self.config_entry.options if self.config_entry is not None else {}
-
-    def _log_unavailable_once(self) -> None:
-        """Log an unavailable message only once until recovery."""
-        if self._unavailable_logged:
-            return
-        _LOGGER.info("Visitor parking data is unavailable")
-        self._unavailable_logged = True
 
     def _check_provider_permit(self, permit: object) -> None:
         """Record whether the provider returned the entry's permit.

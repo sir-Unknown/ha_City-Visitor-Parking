@@ -10,6 +10,7 @@
           "password": "Password"
         },
         "data_description": {
+          "municipality_name": "The municipality that issued your permit. Choose it from the list or type its name.",
           "username": "The user name or code you use on your municipality's visitor parking website.",
           "password": "The password or PIN code you use on your municipality's visitor parking website."
         }
@@ -19,6 +20,9 @@
         "description": "This account has several permits. Choose the permit to add. To use another permit as well, add the integration again and choose that permit.",
         "data": {
           "permit_id": "Permit"
+        },
+        "data_description": {
+          "permit_id": "Permits you already added are not in this list."
         }
       },
       "reauth_confirm": {
@@ -39,6 +43,10 @@
         "data": {
           "base_url": "Base URL",
           "api_url": "API URL"
+        },
+        "data_description": {
+          "base_url": "The address of your municipality's visitor parking website, starting with https://. Some municipalities do not need one.",
+          "api_url": "The path on that website where the parking service answers, for example /DVSPortal/api."
         }
       }
     },
@@ -46,8 +54,7 @@
       "all_permits_configured": "All permits of this account are already configured.",
       "already_configured": "This permit is already configured.",
       "reauth_successful": "Credentials updated",
-      "reconfigure_successful": "Configuration updated",
-      "wrong_account": "The selected account does not match this entry"
+      "reconfigure_successful": "Configuration updated"
     },
     "error": {
       "cannot_connect": "Unable to connect. Check your network connection and try again.",
@@ -56,7 +63,8 @@
       "no_permits": "No permits were found for this account.",
       "rate_limit": "Too many requests to the provider. Please wait a moment and try again.",
       "service_unavailable": "The provider is temporarily unavailable. Please try again later.",
-      "unknown": "Unexpected error. Try again later."
+      "unknown": "Unexpected error. Try again later.",
+      "wrong_account": "This account does not have the permit of this entry. Sign in with the account that has the permit, or add the integration again for another account."
     }
   },
   "common": {
@@ -80,6 +88,7 @@
           "default_parking_area": "Default parking area"
         },
         "data_description": {
+          "auto_end_reservation_when_free": "Ends an active reservation when paid parking stops, so no balance is used while parking is free.",
           "favorite_parking_areas": "IDs of parking areas to add to this permit's parking areas. Their paid parking hours are updated together with the permit, and they can be chosen in the card and as the default parking area.",
           "default_parking_area": "Parking area that is preselected in the card and used when a reservation does not name a parking area. The parking area status sensors follow this parking area."
         },

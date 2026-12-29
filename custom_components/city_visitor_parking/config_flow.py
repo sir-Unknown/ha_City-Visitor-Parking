@@ -49,6 +49,7 @@ from .const import (
     CONF_PERMIT_ID,
     CONF_PROVIDER_ID,
     DOMAIN,
+    ERROR_CODE_PERMIT_NOT_FOUND,
     WEEKDAY_KEYS,
 )
 from .helpers import (
@@ -196,55 +197,63 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         if entry is None:
             return self.async_abort(reason="unknown")
 
-        if user_input is None:
-            self.context["title_placeholders"] = {"name": entry.title}
-            schema = vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_BASE_URL,
-                        default=entry.data.get(CONF_BASE_URL, ""),
-                    ): cv.string,
-                    vol.Optional(
-                        CONF_API_URL,
-                        default=entry.data.get(CONF_API_URL, ""),
-                    ): cv.string,
-                }
-            )
-            return self.async_show_form(
-                step_id="reconfigure",
-                data_schema=schema,
-                description_placeholders={"name": entry.title},
-            )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            base_url = _normalize_optional_text(user_input.get(CONF_BASE_URL))
+            api_url = _normalize_optional_text(user_input.get(CONF_API_URL))
 
-        base_url = _normalize_optional_text(user_input.get(CONF_BASE_URL))
-        api_url = _normalize_optional_text(user_input.get(CONF_API_URL))
+            provider_id = entry.data.get(CONF_PROVIDER_ID)
+            municipality = entry.data.get(CONF_MUNICIPALITY)
+            permit_id = entry.data.get(CONF_PERMIT_ID)
+            if not provider_id or not municipality or not permit_id:
+                return self.async_abort(reason="unknown")
 
-        provider_id = entry.data.get(CONF_PROVIDER_ID)
-        municipality = entry.data.get(CONF_MUNICIPALITY)
-        permit_id = entry.data.get(CONF_PERMIT_ID)
-        if not provider_id or not municipality or not permit_id:
-            return self.async_abort(reason="unknown")
-
-        await self.async_set_unique_id(
-            build_unique_id(
-                ProviderConfig(
-                    provider_id=provider_id,
-                    municipality_name=municipality,
-                    base_url=base_url,
-                    api_url=api_url,
-                ),
-                permit_id,
+            self._provider_config = ProviderConfig(
+                provider_id=provider_id,
+                municipality_name=municipality,
+                base_url=base_url,
+                api_url=api_url,
             )
+            permits = await self._async_validate_credentials(
+                entry.data[CONF_USERNAME],
+                entry.data[CONF_PASSWORD],
+                errors,
+                permit_id=permit_id,
+            )
+            if errors.get("base") == "invalid_auth":
+                # The service answers at this address, which is what this step checks.
+                # Refusing it would lock out a user whose password changed as well:
+                # after the reload Home Assistant asks for the new one.
+                errors.clear()
+            elif not errors and not _has_permit(permits, permit_id):
+                errors["base"] = "wrong_account"
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        CONF_BASE_URL: base_url,
+                        CONF_API_URL: api_url,
+                    },
+                    reason="reconfigure_successful",
+                )
+
+        self.context["title_placeholders"] = {"name": entry.title}
+        # A blank field keeps the stored value; not every provider has an address.
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_BASE_URL, default=entry.data.get(CONF_BASE_URL) or ""
+                ): cv.string,
+                vol.Optional(
+                    CONF_API_URL, default=entry.data.get(CONF_API_URL) or ""
+                ): cv.string,
+            }
         )
-        self._abort_if_unique_id_mismatch(reason="wrong_account")
-
-        return self.async_update_reload_and_abort(
-            entry,
-            data_updates={
-                CONF_BASE_URL: base_url,
-                CONF_API_URL: api_url,
-            },
-            reason="reconfigure_successful",
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+            description_placeholders={"name": entry.title},
         )
 
     async def async_step_reauth_confirm(
@@ -256,13 +265,22 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         if user_input is not None:
             username = cast("str", user_input[CONF_USERNAME])
             password = cast("str", user_input[CONF_PASSWORD])
-            await self._async_validate_credentials(
+            permit_id = entry.data.get(CONF_PERMIT_ID)
+            permits = await self._async_validate_credentials(
                 username,
                 password,
                 errors,
                 # Reauth validates the login exactly as the entry will use it.
-                permit_id=entry.data.get(CONF_PERMIT_ID),
+                permit_id=permit_id,
             )
+            # The same username is the same account. Its permit may have ended, which
+            # has its own repair, so only another username needs this check.
+            if (
+                not errors
+                and username != entry.data.get(CONF_USERNAME)
+                and not _has_permit(permits, permit_id)
+            ):
+                errors["base"] = "wrong_account"
             if not errors:
                 return self.async_update_reload_and_abort(
                     entry,
@@ -464,7 +482,12 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
                     pycvp_version=pycvp_version,
                 ),
             )
-            error_key = "unknown"
+            # Some providers look for the requested permit while signing in.
+            error_key = (
+                "wrong_account"
+                if err.error_code == ERROR_CODE_PERMIT_NOT_FOUND
+                else "unknown"
+            )
         # Allowed in config flow
         except Exception as err:  # pylint: disable=broad-exception-caught
             _LOGGER.debug(
@@ -770,6 +793,11 @@ class CityVisitorParkingOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init", data_schema=vol.Schema(schema), errors=errors
         )
+
+
+def _has_permit(permits: Sequence[tuple[str, str]], permit_id: object) -> bool:
+    """Return whether the account's permits, as (id, label), include the permit."""
+    return any(account_permit_id == permit_id for account_permit_id, _ in permits)
 
 
 def build_unique_id(provider: ProviderConfig, permit_id: str) -> str:

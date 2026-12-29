@@ -14,6 +14,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
 from pycityvisitorparking.exceptions import (
     AuthError,
+    ErrorCode,
     NetworkError,
     ProviderError,
     RateLimitError,
@@ -472,8 +473,170 @@ async def test_reauth_flow_success(
     assert provider.login.await_args.kwargs["permit_id"] == "PERMIT1"
 
 
-async def test_reconfigure_flow_success(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("found_at_login", [True, False])
+async def test_reauth_refuses_an_account_without_the_permit(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, found_at_login: bool
+) -> None:
+    """Another account must not take over the entry, unless it has the permit."""
+    provider = _mock_provider(monkeypatch)
+    if found_at_login:
+        provider.login.side_effect = ProviderError(
+            "gone", error_code=ErrorCode.PERMIT_NOT_FOUND
+        )
+    else:
+        provider.list_permits.return_value = [{"id": "OTHER"}]
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reauth", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "other", CONF_PASSWORD: "pass"}
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "wrong_account"}
+    assert entry.data[CONF_USERNAME] == "user"
+
+    provider.login.side_effect = None
+    provider.list_permits.return_value = [{"id": "OTHER"}, {"id": "PERMIT1"}]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "other", CONF_PASSWORD: "pass"}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_USERNAME] == "other"
+
+
+async def test_reauth_accepts_the_same_account_when_its_permit_ended(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """An ended permit must not stop the user from saving a new password."""
+    provider = _mock_provider(monkeypatch)
+    provider.list_permits.return_value = [{"id": "OTHER"}]
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reauth", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "user", CONF_PASSWORD: "changed"}
+    )
+
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "changed"
+
+
+@pytest.mark.parametrize(
+    ("error", "error_key"),
+    [item for item in LOGIN_ERRORS if item[0] is not AuthError],
+)
+async def test_reconfigure_tests_the_connection_before_saving(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    error: type[Exception],
+    error_key: str,
+) -> None:
+    """An address that does not work is not saved, and can be corrected."""
+    provider = _mock_provider(monkeypatch)
+    provider.login.side_effect = error
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_BASE_URL: "not a url", CONF_API_URL: "/api"}
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": error_key}
+    assert CONF_BASE_URL not in entry.data
+    base_url = next(key for key in result["data_schema"].schema if key == CONF_BASE_URL)
+    assert base_url.description["suggested_value"] == "not a url"
+
+    provider.login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_BASE_URL: "https://example.com", CONF_API_URL: "/api"},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_BASE_URL] == "https://example.com"
+
+
+async def test_reconfigure_refuses_an_address_without_the_permit(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """The website of another municipality may accept the login too."""
+    provider = _mock_provider(monkeypatch)
+    provider.list_permits.return_value = [{"id": "OTHER"}]
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_BASE_URL: "https://example.com", CONF_API_URL: "/api"},
+    )
+
+    assert result["errors"] == {"base": "wrong_account"}
+    assert CONF_BASE_URL not in entry.data
+
+
+async def test_reconfigure_saves_the_address_when_the_login_is_refused(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """A changed address and password together must not lock the user out."""
+    provider = _mock_provider(monkeypatch)
+    provider.login.side_effect = AuthError
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_BASE_URL: "https://example.com", CONF_API_URL: "/api"},
+    )
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_BASE_URL] == "https://example.com"
+
+
+async def test_reconfigure_accepts_blank_fields_without_a_stored_address(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """Some providers have no address, so the entry stores None for it."""
+    _mock_provider(monkeypatch)
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_BASE_URL: None, CONF_API_URL: None}
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_BASE_URL] is None
+
+
+async def test_reconfigure_flow_success(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
     """Reconfigure flow should update endpoint overrides."""
+    _mock_provider(monkeypatch)
     entry = _create_entry()
     entry.add_to_hass(hass)
 

@@ -599,7 +599,6 @@ async def test_unexpected_failure_raises_updatefailed(hass: HomeAssistant) -> No
 
     await coordinator.async_refresh()
     assert isinstance(coordinator.last_exception, UpdateFailed)
-    assert coordinator._unavailable_logged is True
 
 
 async def test_unavailable_permit_raises_a_repair_issue_until_it_returns(
@@ -710,14 +709,13 @@ async def test_provider_serving_another_permit_is_recorded_and_logged_once(
     assert "returns the permit of" in caplog.text
 
 
-async def test_coordinator_logs_recovery(hass: HomeAssistant) -> None:
-    """Coordinator should log availability recovery."""
+async def test_coordinator_logs_an_outage_and_its_end_once(
+    hass: HomeAssistant, pv_library: ModuleType, caplog: LogCaptureFixture
+) -> None:
+    """An outage is one line in the log, however long it lasts, and so is its end."""
     entry = _create_entry(auto_end=False)
     entry.add_to_hass(hass)
-
     provider = AsyncMock()
-    provider.fetch_all.return_value = ({"paid_hours": []}, [], [], [])
-
     coordinator = CityVisitorParkingCoordinator(
         hass,
         provider=provider,
@@ -725,11 +723,25 @@ async def test_coordinator_logs_recovery(hass: HomeAssistant) -> None:
         permit_id="permit",
         auto_end_state=AutoEndState(),
     )
-    coordinator._unavailable_logged = True
 
+    def _logged() -> int:
+        return sum(
+            record.levelno >= logging.INFO
+            for record in caplog.records
+            if record.name.startswith("custom_components.city_visitor_parking")
+        )
+
+    caplog.set_level(logging.INFO)
+    provider.fetch_all.side_effect = pv_library.NetworkError("down")
     await coordinator.async_refresh()
+    await coordinator.async_refresh()
+    assert _logged() == 1
 
-    assert coordinator._unavailable_logged is False
+    provider.fetch_all.side_effect = None
+    provider.fetch_all.return_value = ({"paid_hours": []}, [], [], [])
+    await coordinator.async_refresh()
+    await coordinator.async_refresh()
+    assert _logged() == 1 + 1
 
 
 async def test_successful_update_records_time(hass: HomeAssistant) -> None:
@@ -1020,24 +1032,6 @@ async def test_options_fallback_when_missing_entry(hass: HomeAssistant) -> None:
     coordinator.config_entry = None
 
     assert coordinator._options() == {}
-
-
-async def test_log_unavailable_once(hass: HomeAssistant) -> None:
-    """Log unavailable should only set flag once."""
-    entry = _create_entry(auto_end=False)
-    entry.add_to_hass(hass)
-
-    coordinator = CityVisitorParkingCoordinator(
-        hass,
-        provider=AsyncMock(),
-        config_entry=entry,
-        permit_id="permit",
-        auto_end_state=AutoEndState(),
-    )
-
-    coordinator._log_unavailable_once()
-    coordinator._log_unavailable_once()
-    assert coordinator._unavailable_logged is True
 
 
 def test_windows_for_today_with_overrides() -> None:
