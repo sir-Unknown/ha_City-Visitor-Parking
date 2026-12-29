@@ -5,10 +5,7 @@ rules:
   # Bronze
   action-setup: done
   appropriate-polling: done
-  brands:
-    status: exempt
-    comment: |
-      This integration represents municipal services, not a single brand.
+  brands: done
   common-modules: done
   config-flow-test-coverage: done
   config-flow: done
@@ -17,9 +14,17 @@ rules:
     comment: |
       Dependency is listed in manifest.json and sourced from PyPI.
   docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: |
+      This integration does not provide conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: |
+      This integration does not provide triggers.
   entity-event-setup:
     status: exempt
     comment: |
@@ -73,10 +78,7 @@ rules:
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
-  icon-translations:
-    status: exempt
-    comment: |
-      This integration does not use dynamic icons.
+  icon-translations: done
   reconfiguration-flow: done
   repair-issues: done
   stale-devices:

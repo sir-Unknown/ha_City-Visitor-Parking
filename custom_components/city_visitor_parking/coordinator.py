@@ -277,7 +277,10 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                     pycvp_version=pycvp_version,
                 ),
             )
-            raise ConfigEntryAuthFailed from err
+            # The library's message goes to the log, the translation to the user.
+            raise ConfigEntryAuthFailed(
+                str(err), translation_domain=DOMAIN, translation_key="login_refused"
+            ) from err
         except (NetworkError, PyCityVisitorParkingError) as err:
             self._log_unavailable_once()
             _LOGGER.debug(
@@ -301,7 +304,11 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
                 # The library never switches to another permit; tell the user
                 # instead of leaving the entities unavailable without a reason.
                 async_create_permit_issue(self.hass, self._entry)
-                raise UpdateFailed("Permit is no longer available") from err
+                raise UpdateFailed(
+                    "Permit is no longer available",
+                    translation_domain=DOMAIN,
+                    translation_key="permit_unavailable",
+                ) from err
             raise self._outage_failure("API communication error") from err
         except Exception as err:  # Allowed in background tasks
             self._log_unavailable_once()
@@ -389,7 +396,9 @@ class CityVisitorParkingCoordinator(TimestampDataUpdateCoordinator[CoordinatorDa
     def _outage_failure(self, message: str) -> UpdateFailed:
         """Record that the service failed and return the update failure to raise."""
         async_report_outage(self.hass, self._entry)
-        return UpdateFailed(message)
+        return UpdateFailed(
+            message, translation_domain=DOMAIN, translation_key="service_failed"
+        )
 
     def _async_clear_failures(self) -> None:
         """Undo what earlier failed updates reported or scheduled."""

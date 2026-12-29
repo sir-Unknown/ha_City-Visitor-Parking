@@ -95,18 +95,16 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
     VERSION = 1
     MINOR_VERSION = 4
 
+    # Set by the user and reauth steps before anything reads them.
+    _provider_config: ProviderConfig
+    _reauth_entry: config_entries.ConfigEntry
+
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._providers: dict[str, ProviderConfig] = {}
-        self._provider_config: ProviderConfig | None = None
         self._credentials: dict[str, str] = {}
-        self._reauth_entry: config_entries.ConfigEntry | None = None
         # Permit id -> selector label of the permits offered in the permit step.
         self._permit_options: dict[str, str] = {}
-
-    def is_matching(self, other_flow: CityVisitorParkingConfigFlow) -> bool:
-        """Return True if other_flow matches this flow."""
-        return False
 
     async def async_step_user(
         self, user_input: dict[str, object] | None = None
@@ -123,10 +121,11 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         password = cast("str", user_input[CONF_PASSWORD])
         self._credentials = {CONF_USERNAME: username, CONF_PASSWORD: password}
 
-        self._provider_config = self._resolve_provider_config(selected)
-        if self._provider_config is None:
+        provider_config = self._resolve_provider_config(selected)
+        if provider_config is None:
             errors["base"] = "invalid_municipality"
             return self._show_user_form(user_input, errors)
+        self._provider_config = provider_config
         permits = await self._async_validate_credentials(username, password, errors)
         if errors:
             return self._show_user_form(user_input, errors)
@@ -159,12 +158,6 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
                 }
             ),
         )
-
-    async def async_step_auth(
-        self, user_input: dict[str, object] | None = None
-    ) -> config_entries.ConfigFlowResult:
-        """Handle the authentication step."""
-        return await self._async_handle_auth(user_input, step_id="auth")
 
     def _entry_from_context(self) -> config_entries.ConfigEntry | None:
         """Return the config entry referenced by the flow context, or None."""
@@ -254,64 +247,32 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         self, user_input: dict[str, object] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Confirm reauthentication."""
-        return await self._async_handle_auth(user_input, step_id="reauth_confirm")
-
-    async def _async_handle_auth(
-        self, user_input: dict[str, object] | None, *, step_id: str
-    ) -> config_entries.ConfigFlowResult:
-        """Validate credentials and move to the next step."""
+        entry = self._reauth_entry
         errors: dict[str, str] = {}
-        if user_input is None:
-            return self._show_auth_form(step_id, user_input, errors)
-
-        username = cast("str", user_input[CONF_USERNAME])
-        password = cast("str", user_input[CONF_PASSWORD])
-        self._credentials = {CONF_USERNAME: username, CONF_PASSWORD: password}
-
-        permits = await self._async_validate_credentials(
-            username,
-            password,
-            errors,
-            # Reauth validates the login exactly as the entry will use it.
-            permit_id=self._reauth_entry.data.get(CONF_PERMIT_ID)
-            if self._reauth_entry is not None
-            else None,
-        )
-        if errors:
-            return self._show_auth_form(step_id, user_input, errors)
-
-        if self._reauth_entry is not None:
-            return self.async_update_reload_and_abort(
-                self._reauth_entry,
-                data_updates=self._credentials,
-                reason="reauth_successful",
+        if user_input is not None:
+            username = cast("str", user_input[CONF_USERNAME])
+            password = cast("str", user_input[CONF_PASSWORD])
+            await self._async_validate_credentials(
+                username,
+                password,
+                errors,
+                # Reauth validates the login exactly as the entry will use it.
+                permit_id=entry.data.get(CONF_PERMIT_ID),
             )
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={CONF_USERNAME: username, CONF_PASSWORD: password},
+                    reason="reauth_successful",
+                )
 
-        return await self._async_select_permit(permits)
-
-    def _show_auth_form(
-        self,
-        step_id: str,
-        user_input: Mapping[str, object] | None,
-        errors: dict[str, str],
-    ) -> config_entries.ConfigFlowResult:
-        """Show the credential form with the username filled in, never the password."""
-        # A retry keeps what was typed; a fresh reauth form starts from the
-        # username stored on the entry, which stays the same across reauths.
-        username = (
-            user_input.get(CONF_USERNAME)
-            if user_input is not None
-            else self._reauth_entry.data.get(CONF_USERNAME)
-            if self._reauth_entry is not None
-            else None
-        )
-        suggested_values: dict[str, object] = {}
-        if username:
-            suggested_values[CONF_USERNAME] = username
+        # Fill in the username, never the password. A retry keeps what was typed; a
+        # fresh form starts from the username stored on the entry.
+        known_values = entry.data if user_input is None else user_input
         return self.async_show_form(
-            step_id=step_id,
+            step_id="reauth_confirm",
             data_schema=self.add_suggested_values_to_schema(
-                _AUTH_SCHEMA, suggested_values
+                _AUTH_SCHEMA, {CONF_USERNAME: known_values.get(CONF_USERNAME)}
             ),
             errors=errors,
         )
@@ -373,8 +334,6 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         self, permits: list[tuple[str, str]]
     ) -> config_entries.ConfigFlowResult:
         """Create the entry for the only permit, or ask which permit to add."""
-        if self._provider_config is None:
-            return self.async_abort(reason="unknown")
         if len(permits) == 1:
             return await self._async_create_entry_for_permit(permits[0][0])
 
@@ -399,9 +358,6 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         self, permit_id: str
     ) -> config_entries.ConfigFlowResult:
         """Create a config entry for the selected permit."""
-        if self._provider_config is None:
-            return self.async_abort(reason="unknown")
-
         unique_id = build_unique_id(self._provider_config, permit_id)
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
@@ -429,10 +385,6 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         permit_id: str | None = None,
     ) -> list[tuple[str, str]]:
         """Validate credentials and return the account's permits as (id, label)."""
-        if self._provider_config is None:
-            errors["base"] = "unknown"
-            return []
-
         error_key: str | None = None
         permits: Sequence[object] = []
         ha_cvp_version, pycvp_version = await async_get_versions(self.hass)

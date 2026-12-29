@@ -10,7 +10,7 @@ Key goals:
 - Strict async behavior and reliable runtime operation.
 - Generic HA surface: avoid provider-specific concepts, fields, and user-facing terminology.
 - Provider-specific API behavior, parsing logic, request quirks, and municipality-specific backend handling MUST live in `pycityvisitorparking`, not in this integration.
-- HACS-installable, but architected and implemented as if it were an official Home Assistant integration to make future migration straightforward.
+- Installable from the Home Assistant Marketplace, but architected and implemented as if it were an official Home Assistant integration to make future migration straightforward.
 
 ## 2) Current Repo Shape
 
@@ -28,7 +28,7 @@ Changes in one surface often require follow-up updates in the others.
 Treat this repository as "official-ready":
 
 - Follow Home Assistant Core integration patterns and conventions.
-- No HACS-specific runtime shortcuts; HACS is only a distribution channel.
+- No Marketplace-specific runtime shortcuts; the Marketplace is only a distribution channel. It replaced HACS in Home Assistant 2026.11. Say "Marketplace" in text; `hacs.json` and `hacs/action` keep their names.
 - Use standard `manifest.json` requirements and hassfest-friendly translations and schemas.
 - Avoid brittle assumptions about file paths, working directories, or runtime environment.
 - Keep module naming and responsibilities aligned with official integrations:
@@ -89,7 +89,7 @@ gh release create vX.Y.Z --verify-tag --draft --title vX.Y.Z --notes-file notes.
 
 ### Build before publishing
 
-For both stable releases and pre-releases, create or select a draft for an existing tag. After `Validate` succeeds, run the `Release` workflow from `main` with that tag. Approve the `release` environment in the Actions run under **Review deployments**. Publish only when `build-release` succeeds and `city_visitor_parking.zip` is attached to the draft. This keeps the release out of HACS until it can be installed. Required reviewers are configured in the repository settings.
+For both stable releases and pre-releases, create or select a draft for an existing tag. After `Validate` succeeds, run the `Release` workflow from `main` with that tag. Approve the `release` environment in the Actions run under **Review deployments**. Publish only when `build-release` succeeds and `city_visitor_parking.zip` is attached to the draft. This keeps the release out of the Marketplace until it can be installed. Required reviewers are configured in the repository settings.
 
 If nothing changed under `custom_components/` since the last stable release, the workflow skips packaging. Do not publish that draft as an installable release.
 
@@ -150,7 +150,7 @@ The repository currently relies on GitHub Actions workflows for validation, labe
 
 ### Required validation areas
 
-- HACS validation using `hacs/action`
+- Marketplace validation using `hacs/action`
 - Hassfest validation using `home-assistant/actions/hassfest`
 - Python quality checks
 - Python tests
