@@ -73,10 +73,7 @@ rules:
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations: done
-  icon-translations:
-    status: exempt
-    comment: |
-      This integration does not use dynamic icons.
+  icon-translations: done
   reconfiguration-flow: done
   repair-issues: done
   stale-devices:

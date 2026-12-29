@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Final
 
-from homeassistant.components import diagnostics as diagnostics_util
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 
 from .const import CONF_AUTO_END, CONF_OPERATING_TIME_OVERRIDES, CONF_PERMIT_ID
 from .helpers import reservation_target_paid_hours_only
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
-
     from homeassistant.core import HomeAssistant
 
     from .runtime_data import CityVisitorParkingConfigEntry
@@ -27,19 +25,6 @@ TO_REDACT: Final[list[str]] = [CONF_PASSWORD, CONF_PERMIT_ID, CONF_USERNAME]
 _LIBRARY_LOGGER: Final = logging.getLogger("pycityvisitorparking")
 
 
-class _DiagnosticsModule(Protocol):
-    """Protocol for diagnostics helpers."""
-
-    def async_redact_data(
-        self, data: Mapping[str, object], to_redact: Iterable[str]
-    ) -> dict[str, object]:
-        """Redact sensitive data."""
-        raise NotImplementedError
-
-
-_async_redact_data = cast("_DiagnosticsModule", diagnostics_util).async_redact_data
-
-
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
 ) -> dict[str, object]:
@@ -50,10 +35,10 @@ async def async_get_config_entry_diagnostics(
     last_update_success_time = coordinator.last_update_success_time
 
     return {
-        "entry_data": _async_redact_data(dict(entry.data), TO_REDACT),
-        "options": _async_redact_data(dict(entry.options), TO_REDACT),
+        "entry_data": async_redact_data(dict(entry.data), TO_REDACT),
+        "options": async_redact_data(dict(entry.options), TO_REDACT),
         "runtime": {
-            "permit_id": diagnostics_util.REDACTED,
+            "permit_id": REDACTED,
             # False: the provider served another permit than the entry's (#261).
             "permit_matches_entry": coordinator.permit_matches_entry,
             "update_interval": coordinator.update_interval.total_seconds()

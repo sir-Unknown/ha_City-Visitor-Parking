@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
+import pytest
 from freezegun import freeze_time
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -117,14 +118,20 @@ async def test_ws_list_favorites_invalid_target(hass: HomeAssistant) -> None:
     assert error["code"] == "invalid_target"
 
 
-async def test_ws_get_status_invalid_target(hass: HomeAssistant) -> None:
-    """Websocket should reject invalid targets for status."""
+@pytest.mark.parametrize(
+    "command", [_ws_get_status, _ws_get_parking_area, _ws_list_reservations]
+)
+async def test_ws_commands_reject_an_invalid_target(
+    hass: HomeAssistant,
+    command: Callable[[HomeAssistant, ActiveConnection, dict[str, object]], None],
+) -> None:
+    """Websocket should reject invalid targets for the other commands."""
     raw_connection = _FakeConnection()
     connection = cast("ActiveConnection", raw_connection)
-    _ws_get_status(
+    command(
         hass,
         connection,
-        {"id": 1, "config_entry_id": "missing"},
+        {"id": 1, "config_entry_id": "missing", "parking_area_id": "2222"},
     )
     await hass.async_block_till_done()
 
@@ -275,6 +282,37 @@ async def test_ws_get_status_failure_response(hass: HomeAssistant) -> None:
 
     error = _first_error(raw_connection)
     assert error["code"] == "status_failed"
+
+
+async def test_ws_get_status_reports_an_unexpected_error(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status that cannot be built is an error response, not a hanging card."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    entry.runtime_data = _runtime(AsyncMock(), _free_input_data(free_input=False))
+
+    def _fail(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("plate AB-12-CD")
+
+    monkeypatch.setattr(
+        "custom_components.city_visitor_parking.websocket_api.build_status_payload",
+        _fail,
+    )
+    raw_connection = _FakeConnection()
+    _ws_get_status(
+        hass,
+        cast("ActiveConnection", raw_connection),
+        {"id": 1, "config_entry_id": entry.entry_id},
+    )
+    await hass.async_block_till_done()
+
+    assert _first_error(raw_connection) == {
+        "id": 1,
+        "code": "status_failed",
+        "message": "Could not fetch status",
+    }
 
 
 async def test_ws_list_reservations_reads_coordinator_data(
@@ -447,6 +485,36 @@ async def test_ws_get_parking_area_rejects_unknown_ids(hass: HomeAssistant) -> N
         "invalid_parking_area",
     ]
     provider.get_reservation_target.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("result", "code"),
+    [
+        # A failing service is not the same as an ID that does not exist.
+        ({"side_effect": PyCityVisitorParkingError}, "parking_area_failed"),
+        ({"return_value": {"name": "No ID"}}, "invalid_parking_area"),
+    ],
+)
+async def test_ws_get_parking_area_reports_a_failed_lookup(
+    hass: HomeAssistant, result: dict[str, object], code: str
+) -> None:
+    """A typed ID that cannot be resolved returns the matching error."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+    provider = AsyncMock()
+    provider.get_reservation_target.configure_mock(**result)
+    entry.runtime_data = _runtime(provider, _free_input_data(free_input=True))
+
+    raw_connection = _FakeConnection()
+    _ws_get_parking_area(
+        hass,
+        cast("ActiveConnection", raw_connection),
+        {"id": 1, "config_entry_id": entry.entry_id, "parking_area_id": "2222"},
+    )
+    await hass.async_block_till_done()
+
+    assert _first_error(raw_connection)["code"] == code
 
 
 def _first_result(connection: _FakeConnection) -> dict[str, object]:

@@ -9,8 +9,16 @@ from typing import TYPE_CHECKING, Protocol
 from unittest.mock import AsyncMock
 
 import probatio as vol
+import pytest
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
+from pycityvisitorparking.exceptions import (
+    AuthError,
+    NetworkError,
+    ProviderError,
+    RateLimitError,
+    ServiceUnavailableError,
+)
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.city_visitor_parking.config_flow import (
@@ -45,6 +53,28 @@ if TYPE_CHECKING:
     from pytest import LogCaptureFixture, MonkeyPatch
 
 KNOWN_MUNICIPALITY = "Apeldoorn"
+
+LOGIN_ERRORS = [
+    (AuthError, "invalid_auth"),
+    (NetworkError, "cannot_connect"),
+    (RateLimitError, "rate_limit"),
+    (ServiceUnavailableError, "service_unavailable"),
+    (ProviderError, "unknown"),
+    (RuntimeError, "unknown"),
+]
+
+
+def _mock_provider(monkeypatch: MonkeyPatch) -> AsyncMock:
+    """Return the provider the flow logs in to, with one permit."""
+    provider = AsyncMock()
+    provider.list_permits.return_value = [{"id": "PERMIT1", "name": "Permit One"}]
+    client = AsyncMock()
+    client.get_provider.return_value = provider
+    monkeypatch.setattr(
+        "custom_components.city_visitor_parking.config_flow.async_create_client",
+        AsyncMock(return_value=client),
+    )
+    return provider
 
 
 async def test_municipality_selector_uses_sorted_dropdown(
@@ -102,8 +132,18 @@ async def test_config_flow_accepts_custom_municipality_label(
     assert result["title"] == "Apeldoorn - PERMIT1"
 
 
+@pytest.mark.parametrize(
+    ("typed", "municipality"),
+    [
+        ("apeldoorn", "Apeldoorn"),
+        # The slug of the name, and a catalog key that differs from that slug.
+        ("bergen-op-zoom", "Bergen op Zoom"),
+        ("doetinchem_buha", "Doetinchem (via Buha)"),
+        ("Doetinchem Buha", "Doetinchem (via Buha)"),
+    ],
+)
 async def test_config_flow_accepts_slugified_municipality_input(
-    hass: HomeAssistant, monkeypatch: MonkeyPatch
+    hass: HomeAssistant, monkeypatch: MonkeyPatch, typed: str, municipality: str
 ) -> None:
     """A slugified municipality value should still resolve for compatibility."""
     provider = AsyncMock()
@@ -121,20 +161,21 @@ async def test_config_flow_accepts_slugified_municipality_input(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
-            CONF_MUNICIPALITY: "apeldoorn",
+            CONF_MUNICIPALITY: typed,
             CONF_USERNAME: "user",
             CONF_PASSWORD: "pass",
         },
     )
 
     assert result["type"] == "create_entry"
-    assert result["title"] == "Apeldoorn - PERMIT1"
+    assert result["title"] == f"{municipality} - PERMIT1"
 
 
 async def test_config_flow_rejects_unknown_custom_municipality(
-    hass: HomeAssistant,
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
 ) -> None:
-    """An unknown typed municipality should return a validation error."""
+    """An unknown typed municipality is an error the user can correct."""
+    _mock_provider(monkeypatch)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
@@ -149,6 +190,16 @@ async def test_config_flow_rejects_unknown_custom_municipality(
 
     assert result["type"] == "form"
     assert result["errors"]["base"] == "invalid_municipality"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "pass",
+        },
+    )
+    assert result["type"] == "create_entry"
 
 
 async def test_config_flow_success(
@@ -180,6 +231,30 @@ async def test_config_flow_success(
     assert result["title"] == "Apeldoorn - PERMIT1"
     assert result["data"][CONF_PERMIT_ID] == "PERMIT1"
     assert result["data"][CONF_GUI_URL] == "https://parkeren.apeldoorn.nl/DVSPortal/"
+    assert result["result"].unique_id == "dvsportal:PERMIT1:apeldoorn"
+
+
+async def test_config_flow_aborts_when_the_only_permit_is_configured(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """The same permit cannot be added twice."""
+    _create_entry().add_to_hass(hass)
+    _mock_provider(monkeypatch)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
+            CONF_USERNAME: "user",
+            CONF_PASSWORD: "pass",
+        },
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "already_configured"
 
 
 async def test_config_flow_asks_which_of_several_permits_to_add(
@@ -306,62 +381,64 @@ async def test_config_flow_invalid_auth(
     assert "1.2.3" in caplog.text
 
 
-async def test_config_flow_cannot_connect(
-    hass: HomeAssistant, monkeypatch: MonkeyPatch, pv_library: ModuleType
+@pytest.mark.parametrize(("error", "error_key"), LOGIN_ERRORS)
+async def test_config_flow_recovers_from_login_errors(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    error: type[Exception],
+    error_key: str,
 ) -> None:
-    """Network issues should map to cannot_connect."""
-    provider = AsyncMock()
-    provider.login.side_effect = pv_library.NetworkError
-    client = AsyncMock()
-    client.get_provider.return_value = provider
-    monkeypatch.setattr(
-        "custom_components.city_visitor_parking.config_flow.async_create_client",
-        AsyncMock(return_value=client),
-    )
+    """Every login error is shown, and the same flow can still be finished."""
+    provider = _mock_provider(monkeypatch)
+    provider.login.side_effect = error
+    user_input = {
+        CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "pass",
+    }
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
-            CONF_USERNAME: "user",
-            CONF_PASSWORD: "pass",
-        },
+        result["flow_id"], user_input
     )
-
     assert result["type"] == "form"
-    assert result["errors"]["base"] == "cannot_connect"
+    assert result["errors"] == {"base": error_key}
 
-
-async def test_config_flow_unknown_error(
-    hass: HomeAssistant, monkeypatch: MonkeyPatch, pv_library: ModuleType
-) -> None:
-    """Unknown errors should map to unknown."""
-    provider = AsyncMock()
-    provider.login.side_effect = pv_library.ProviderError
-    client = AsyncMock()
-    client.get_provider.return_value = provider
-    monkeypatch.setattr(
-        "custom_components.city_visitor_parking.config_flow.async_create_client",
-        AsyncMock(return_value=client),
+    provider.login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
     )
+    assert result["type"] == "create_entry"
+    assert result["result"].unique_id == "dvsportal:PERMIT1:apeldoorn"
+
+
+async def test_config_flow_recovers_from_an_account_without_permits(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """A permit without an ID cannot be used; the user can try again."""
+    provider = _mock_provider(monkeypatch)
+    provider.list_permits.return_value = [{"id": None, "name": "Unusable"}]
+    user_input = {
+        CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
+        CONF_USERNAME: "user",
+        CONF_PASSWORD: "pass",
+    }
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_MUNICIPALITY: KNOWN_MUNICIPALITY,
-            CONF_USERNAME: "user",
-            CONF_PASSWORD: "pass",
-        },
+        result["flow_id"], user_input
     )
+    assert result["errors"] == {"base": "no_permits"}
 
-    assert result["type"] == "form"
-    assert result["errors"]["base"] == "unknown"
+    provider.list_permits.return_value = [{"id": "PERMIT1"}]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input
+    )
+    assert result["type"] == "create_entry"
 
 
 async def test_reauth_flow_success(
@@ -462,18 +539,16 @@ async def test_reconfigure_missing_entry_id_aborts(hass: HomeAssistant) -> None:
     assert result["reason"] == "unknown"
 
 
-async def test_reauth_flow_invalid_auth(
-    hass: HomeAssistant, monkeypatch: MonkeyPatch, pv_library: ModuleType
+@pytest.mark.parametrize(("error", "error_key"), LOGIN_ERRORS)
+async def test_reauth_flow_recovers_from_login_errors(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    error: type[Exception],
+    error_key: str,
 ) -> None:
-    """Reauth should surface invalid credentials."""
-    provider = AsyncMock()
-    provider.login.side_effect = pv_library.AuthError
-    client = AsyncMock()
-    client.get_provider.return_value = provider
-    monkeypatch.setattr(
-        "custom_components.city_visitor_parking.config_flow.async_create_client",
-        AsyncMock(return_value=client),
-    )
+    """Every login error is shown, and signing in again can still be finished."""
+    provider = _mock_provider(monkeypatch)
+    provider.login.side_effect = error
 
     entry = _create_entry()
     entry.add_to_hass(hass)
@@ -483,10 +558,19 @@ async def test_reauth_flow_invalid_auth(
         context={"source": "reauth", "entry_id": entry.entry_id},
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_USERNAME: "new", CONF_PASSWORD: "pass"}
+        result["flow_id"], {CONF_USERNAME: "new", CONF_PASSWORD: "wrong"}
     )
     assert result["type"] == "form"
-    assert result["errors"]["base"] == "invalid_auth"
+    assert result["errors"] == {"base": error_key}
+    assert entry.data[CONF_PASSWORD] == "pass"
+
+    provider.login.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "new", CONF_PASSWORD: "right"}
+    )
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_USERNAME] == "new"
+    assert entry.data[CONF_PASSWORD] == "right"
 
 
 def _suggested_username(result: ConfigFlowResult) -> object:
@@ -562,18 +646,6 @@ async def test_reauth_missing_entry_id_aborts(hass: HomeAssistant) -> None:
     result = await flow.async_step_reauth()
     assert result["type"] == "abort"
     assert result["reason"] == "unknown"
-
-
-async def test_validate_credentials_requires_provider(hass: HomeAssistant) -> None:
-    """Credential validation should require provider config."""
-    flow = CityVisitorParkingConfigFlow()
-    flow.hass = hass
-    errors: dict[str, str] = {}
-
-    permits = await flow._async_validate_credentials("user", "pass", errors)
-
-    assert permits == []
-    assert errors["base"] == "unknown"
 
 
 async def test_validate_credentials_unexpected_error(

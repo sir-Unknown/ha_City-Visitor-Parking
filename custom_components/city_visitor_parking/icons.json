@@ -1,0 +1,62 @@
+{
+  "entity": {
+    "sensor": {
+      "active_reservations": {
+        "default": "mdi:car-clock"
+      },
+      "future_reservations": {
+        "default": "mdi:calendar-clock"
+      },
+      "remaining_uses": {
+        "default": "mdi:ticket-outline"
+      },
+      "paid_parking": {
+        "default": "mdi:parking",
+        "state": {
+          "paid": "mdi:cash-clock"
+        }
+      },
+      "parking_area_paid_parking": {
+        "default": "mdi:parking",
+        "state": {
+          "paid": "mdi:cash-clock"
+        }
+      },
+      "favorites": {
+        "default": "mdi:star"
+      }
+    }
+  },
+  "services": {
+    "start_reservation": {
+      "service": "mdi:play"
+    },
+    "update_reservation": {
+      "service": "mdi:calendar-edit"
+    },
+    "end_reservation": {
+      "service": "mdi:stop"
+    },
+    "add_favorite": {
+      "service": "mdi:star-plus"
+    },
+    "update_favorite": {
+      "service": "mdi:star-cog"
+    },
+    "remove_favorite": {
+      "service": "mdi:star-minus"
+    },
+    "list_reservations": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "get_status": {
+      "service": "mdi:information-outline"
+    },
+    "get_entry_info": {
+      "service": "mdi:card-account-details-outline"
+    },
+    "list_favorites": {
+      "service": "mdi:star-box-multiple-outline"
+    }
+  }
+}
