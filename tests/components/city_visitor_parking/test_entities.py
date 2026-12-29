@@ -342,6 +342,8 @@ async def test_sensors_handle_coordinator_update(
     assert remaining_sensor.native_value == EXPECTED_REMAINING_HOURS
     assert remaining_sensor.device_class == SensorDeviceClass.DURATION
     assert availability_sensor.native_value == STATE_PAID
+    assert availability_sensor.device_class == SensorDeviceClass.ENUM
+    assert availability_sensor.options == ["paid", "free"]
     assert provider_start.native_value == parking_area_window.start
     assert provider_end.native_value == parking_area_window.end
     assert next_start.native_value == parking_area_window.start
@@ -852,6 +854,7 @@ async def test_parking_area_sensors_created_for_each_parking_area(
     assert availability.translation_key == "parking_area_paid_parking"
     assert availability.translation_placeholders == {"parking_area": "Z630"}
     assert availability.native_value == STATE_PAID
+    assert availability.options == ["paid", "free"]
     attributes = availability.extra_state_attributes
     assert attributes is not None
     assert attributes["Next provider"] == timerange_payload(_CURRENT_WINDOW)
