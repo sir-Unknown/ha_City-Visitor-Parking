@@ -20,7 +20,7 @@ name: Release
 run-name: ${{ inputs.tag }}
 
 on:
-  # Drafts are prepared explicitly so HACS cannot see a half-built release.
+  # Drafts are prepared explicitly so the Marketplace cannot see a half-built release.
   workflow_dispatch:
     inputs:
       tag:

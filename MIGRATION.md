@@ -4,7 +4,7 @@
 
 This document tracks the remaining migration work needed to move this custom integration closer to Home Assistant Core expectations.
 
-The integration is intentionally developed in a Home Assistant-native style, but some parts still reflect custom-integration and HACS-specific tradeoffs.
+The integration is intentionally developed in a Home Assistant-native style, but some parts still reflect custom-integration and Marketplace-specific tradeoffs.
 
 ## Remaining migration items
 
@@ -30,7 +30,7 @@ Notes:
 Current state:
 
 - The integration registers frontend assets and Lovelace resources at runtime from `custom_components/city_visitor_parking/__init__.py`.
-- This provides a strong HACS user experience because the custom cards work with minimal manual setup.
+- This provides a strong Marketplace user experience because the custom cards work with minimal manual setup.
 
 Core-oriented target state:
 
@@ -40,7 +40,7 @@ Core-oriented target state:
 
 Tradeoff:
 
-- Keeping the current behavior is good for HACS convenience.
+- Keeping the current behavior is good for Marketplace convenience.
 - Decoupling it would make the backend more Core-like, but likely at the cost of some plug-and-play UX.
 
 ### 3. Documentation will need to move away from GitHub wiki as the primary source
