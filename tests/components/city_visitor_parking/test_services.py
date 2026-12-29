@@ -746,8 +746,11 @@ async def test_update_reservation_success(hass: HomeAssistant) -> None:
     provider.start_reservation.assert_not_awaited()
 
 
-async def test_update_favorite_fallback(hass: HomeAssistant) -> None:
-    """Fallback update should remove and add favorites."""
+async def test_update_favorite_fallback(
+    hass: HomeAssistant, caplog: LogCaptureFixture
+) -> None:
+    """Fallback update should remove and add favorites, without logging them."""
+    caplog.set_level(logging.DEBUG, logger="custom_components.city_visitor_parking")
     await async_setup_services(hass)
 
     _, device, provider = _create_entry_with_device(hass, "permit1")
@@ -760,12 +763,23 @@ async def test_update_favorite_fallback(hass: HomeAssistant) -> None:
             ATTR_DEVICE_ID: device.id,
             ATTR_FAVORITE_ID: "fav1",
             ATTR_LICENSE_PLATE: "AB1234",
+            ATTR_NAME: "Grandma",
         },
         blocking=True,
     )
 
     provider.remove_favorite.assert_awaited_once_with("fav1")
-    provider.add_favorite.assert_awaited_once()
+    provider.add_favorite.assert_awaited_once_with(
+        license_plate="AB1234", name="Grandma"
+    )
+    logged = "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("custom_components.city_visitor_parking")
+    )
+    assert "remove and recreate favorite fav1" in logged
+    assert "AB1234" not in logged
+    assert "Grandma" not in logged
 
 
 async def test_update_reservation_provider_error(

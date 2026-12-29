@@ -14,18 +14,6 @@
           "password": "Het wachtwoord of de pincode die je gebruikt op de bezoekersparkeren-website van je gemeente."
         }
       },
-      "auth": {
-        "title": "Koppel je account",
-        "description": "Meld je aan bij je bezoekersparkeren-account.",
-        "data": {
-          "username": "Gebruikersnaam",
-          "password": "Wachtwoord"
-        },
-        "data_description": {
-          "username": "De gebruikersnaam of code die je gebruikt op de bezoekersparkeren-website van je gemeente.",
-          "password": "Het wachtwoord of de pincode die je gebruikt op de bezoekersparkeren-website van je gemeente."
-        }
-      },
       "permit": {
         "title": "Kies vergunning",
         "description": "Dit account heeft meerdere vergunningen. Kies de vergunning die je wilt toevoegen. Wil je ook een andere vergunning gebruiken, voeg de integratie dan opnieuw toe en kies die vergunning.",
@@ -316,6 +304,18 @@
     }
   },
   "exceptions": {
+    "login_refused": {
+      "message": "De parkeerservice weigerde de aanmelding. Is je wachtwoord niet gewijzigd, dan waren er misschien te veel verzoeken: wacht een paar minuten."
+    },
+    "permit_unavailable": {
+      "message": "De vergunning is niet meer beschikbaar in je bezoekersparkeren-account."
+    },
+    "service_failed": {
+      "message": "De parkeerservice is niet bereikbaar of gaf een fout terug. Home Assistant probeert het automatisch opnieuw."
+    },
+    "settings_rejected": {
+      "message": "De parkeerservice accepteert de instellingen van deze entry niet. Configureer de entry opnieuw en controleer de adressen."
+    },
     "end_before_start": {
       "message": "De eindtijd moet na de starttijd liggen."
     },

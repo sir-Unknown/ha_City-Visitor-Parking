@@ -346,21 +346,31 @@ async def async_setup_entry(
         await async_provider_login(entry, provider)
     except AuthError as err:
         async_schedule_auth_retry(hass, entry)
-        raise ConfigEntryAuthFailed from err
+        # The library's message goes to the log, where it names the error code that
+        # tells the causes of a refusal apart. The user sees the translation.
+        raise ConfigEntryAuthFailed(
+            str(err), translation_domain=DOMAIN, translation_key="login_refused"
+        ) from err
     except PyCityVisitorParkingError as err:
         if err.error_code == ERROR_CODE_PERMIT_NOT_FOUND:
             # A provider may reject the entry's permit at login already. Handle it
             # like a refresh that finds the permit gone: a repair, and retries, so
             # the entry recovers when the permit is active again.
             async_create_permit_issue(hass, entry)
+            translation_key = "permit_unavailable"
         elif isinstance(err, ValidationError):
             # The entry's own settings are not accepted; trying again cannot help.
-            raise ConfigEntryError from err
+            raise ConfigEntryError(
+                str(err), translation_domain=DOMAIN, translation_key="settings_rejected"
+            ) from err
         else:
             # Any other failure may be temporary, such as an outage or too many
             # requests. Home Assistant waits longer between each new attempt.
             async_report_outage(hass, entry)
-        raise ConfigEntryNotReady from err
+            translation_key = "service_failed"
+        raise ConfigEntryNotReady(
+            str(err), translation_domain=DOMAIN, translation_key=translation_key
+        ) from err
 
     await _async_replace_login_code_permit_id(hass, entry, provider)
 

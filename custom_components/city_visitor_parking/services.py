@@ -1278,12 +1278,9 @@ async def _fallback_update_favorite(
             translation_key="update_requires_license_plate",
         )
     _LOGGER.debug(
-        "Fallback favorite update: remove and recreate favorite %s "
-        "for device %s (plate=%s name=%s)",
+        "Fallback favorite update: remove and recreate favorite %s with provider %s",
         favorite_id,
         runtime.provider_config.provider_id,
-        license_plate,
-        name,
     )
     try:
         await runtime.provider.remove_favorite(favorite_id)

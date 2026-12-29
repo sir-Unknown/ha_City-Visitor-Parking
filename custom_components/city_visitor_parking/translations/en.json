@@ -14,18 +14,6 @@
           "password": "The password or PIN code you use on your municipality's visitor parking website."
         }
       },
-      "auth": {
-        "title": "Connect your account",
-        "description": "Sign in to your visitor parking account.",
-        "data": {
-          "username": "Username",
-          "password": "Password"
-        },
-        "data_description": {
-          "username": "The user name or code you use on your municipality's visitor parking website.",
-          "password": "The password or PIN code you use on your municipality's visitor parking website."
-        }
-      },
       "permit": {
         "title": "Select permit",
         "description": "This account has several permits. Choose the permit to add. To use another permit as well, add the integration again and choose that permit.",
@@ -316,6 +304,18 @@
     }
   },
   "exceptions": {
+    "login_refused": {
+      "message": "The parking service refused the login. If your password has not changed, there may have been too many requests: wait a few minutes."
+    },
+    "permit_unavailable": {
+      "message": "The permit is no longer available in your visitor parking account."
+    },
+    "service_failed": {
+      "message": "The parking service cannot be reached or returned an error. Home Assistant tries again automatically."
+    },
+    "settings_rejected": {
+      "message": "The parking service does not accept the settings of this entry. Reconfigure the entry and check the addresses."
+    },
     "end_before_start": {
       "message": "The end time must be after the start time."
     },

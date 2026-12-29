@@ -149,6 +149,16 @@ async def test_options_flow_invalid_range(hass: HomeAssistant) -> None:
     assert result["type"] == "form"
     assert result["errors"]["base"] == "invalid_time_range"
 
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_AUTO_END: False,
+            "operating_times": {"monday_paid_hours": "08:00-18:00"},
+            "free_parking_dates": {CONF_FREE_DATES: ""},
+        },
+    )
+    assert result["type"] == "create_entry"
+
 
 async def test_options_flow_incomplete_override(hass: HomeAssistant) -> None:
     """Options flow should reject incomplete overrides."""
@@ -168,6 +178,47 @@ async def test_options_flow_incomplete_override(hass: HomeAssistant) -> None:
     assert result["type"] == "form"
     assert result["errors"]["base"] == "invalid_override_format"
 
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_AUTO_END: False,
+            "operating_times": {"monday_paid_hours": "08:00-18:00"},
+            "free_parking_dates": {CONF_FREE_DATES: ""},
+        },
+    )
+    assert result["type"] == "create_entry"
+
+
+@pytest.mark.parametrize("free_dates", ["31-02", "31-02-2027", "Christmas"])
+async def test_options_flow_keeps_a_free_weekday_after_an_invalid_date(
+    hass: HomeAssistant, free_dates: str
+) -> None:
+    """An invalid date keeps the form open without losing the other input."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    step = await hass.config_entries.options.async_init(entry.entry_id)
+    form = {
+        CONF_AUTO_END: False,
+        "operating_times": {"sunday_free_parking": True},
+        "free_parking_dates": {CONF_FREE_DATES: free_dates},
+    }
+
+    result = await hass.config_entries.options.async_configure(step["flow_id"], form)
+
+    assert result["errors"] == {"base": "invalid_free_date_format"}
+    operating_times = result["data_schema"].schema["operating_times"]
+    assert operating_times.options["collapsed"] is False
+    sunday = next(
+        key for key in operating_times.schema.schema if key == "sunday_free_parking"
+    )
+    assert sunday.description["suggested_value"] is True
+
+    form["free_parking_dates"] = {CONF_FREE_DATES: "25-12, 18-04-2027"}
+    result = await hass.config_entries.options.async_configure(step["flow_id"], form)
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_FREE_WEEKDAYS] == ["sun"]
+    assert result["data"][CONF_FREE_DATES] == "25-12, 18-04-2027"
+
 
 async def test_options_flow_non_mapping_section(hass: HomeAssistant) -> None:
     """Options flow should handle non-mapping operating_times input."""
@@ -184,6 +235,15 @@ async def test_options_flow_non_mapping_section(hass: HomeAssistant) -> None:
 
     assert result["type"] == "create_entry"
     assert result["data"][CONF_OPERATING_TIME_OVERRIDES] == {}
+
+    result = await flow.async_step_init(
+        {
+            CONF_AUTO_END: False,
+            "operating_times": "invalid",
+            "free_parking_dates": {CONF_FREE_DATES: "31-02"},
+        }
+    )
+    assert result["errors"] == {"base": "invalid_free_date_format"}
 
 
 async def test_options_flow_non_mapping_overrides(hass: HomeAssistant) -> None:
@@ -235,16 +295,23 @@ async def test_options_flow_stores_the_default_parking_area(
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert CONF_DEFAULT_PARKING_AREA in result["data_schema"].schema
 
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_AUTO_END: False,
-            CONF_DEFAULT_PARKING_AREA: "630",
-            "operating_times": {},
-            "free_parking_dates": {CONF_FREE_DATES: ""},
-        },
-    )
+    form = {
+        CONF_AUTO_END: False,
+        CONF_DEFAULT_PARKING_AREA: "630",
+        "operating_times": {},
+        "free_parking_dates": {CONF_FREE_DATES: "31-02"},
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
 
+    # An error in another field keeps the chosen area selected.
+    assert result["type"] == "form"
+    area = next(
+        key for key in result["data_schema"].schema if key == CONF_DEFAULT_PARKING_AREA
+    )
+    assert area.default() == "630"
+
+    form["free_parking_dates"] = {CONF_FREE_DATES: ""}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
     assert result["data"][CONF_DEFAULT_PARKING_AREA] == "630"
 
 
@@ -417,22 +484,26 @@ async def test_options_flow_rejects_a_favorite_the_provider_cannot_resolve(
     entry = _create_entry()
     entry.add_to_hass(hass)
     entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
-    entry.runtime_data = _runtime("free_input", AsyncMock(side_effect=error))
+    get_reservation_target = AsyncMock(side_effect=error)
+    entry.runtime_data = _runtime("free_input", get_reservation_target)
+    form = {
+        CONF_AUTO_END: False,
+        CONF_FAVORITE_PARKING_AREAS: ["9999"],
+        "operating_times": {},
+        "free_parking_dates": {CONF_FREE_DATES: ""},
+    }
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            CONF_AUTO_END: False,
-            CONF_FAVORITE_PARKING_AREAS: ["9999"],
-            "operating_times": {},
-            "free_parking_dates": {CONF_FREE_DATES: ""},
-        },
-    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
 
     assert result["type"] == "form"
     assert result["errors"] == expected_errors
     assert entry.options == {}
+
+    get_reservation_target.side_effect = None
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_FAVORITE_PARKING_AREAS] == ["9999"]
 
 
 def _runtime(
