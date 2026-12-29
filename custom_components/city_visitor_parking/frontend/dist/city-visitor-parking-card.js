@@ -840,12 +840,15 @@ var resolvePermitLabelsByDevice = (devices, entryTitles) => {
   }
   return labels;
 };
+var VALIDATION_ERROR_PREFIX = /^Validation error: /;
 var errorMessage = (err, fallbackKey, localizeFn) => {
   for (const msg of [
     err?.message,
     err?.data?.message
   ]) {
-    if (typeof msg === "string" && msg.trim()) return msg;
+    if (typeof msg !== "string") continue;
+    const text = msg.replace(VALIDATION_ERROR_PREFIX, "").trim();
+    if (text) return text;
   }
   return localizeFn(fallbackKey);
 };

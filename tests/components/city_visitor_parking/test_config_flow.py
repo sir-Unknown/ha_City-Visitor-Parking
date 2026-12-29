@@ -588,6 +588,14 @@ async def test_reconfigure_refuses_an_address_without_the_permit(
     assert result["errors"] == {"base": "wrong_account"}
     assert CONF_BASE_URL not in entry.data
 
+    provider.list_permits.return_value = [{"id": "PERMIT1"}]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_BASE_URL: "https://example.org", CONF_API_URL: "/api"},
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_BASE_URL] == "https://example.org"
+
 
 async def test_reconfigure_saves_the_address_when_the_login_is_refused(
     hass: HomeAssistant, monkeypatch: MonkeyPatch

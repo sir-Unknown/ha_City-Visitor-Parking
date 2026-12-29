@@ -66,6 +66,10 @@ class ValidationError(PyCityVisitorParkingError):
     """Stub validation error."""
 
 
+class ConfigError(ValidationError):
+    """Stub config error."""
+
+
 class RateLimitError(ProviderError):
     """Stub rate limit error."""
 
@@ -169,6 +173,7 @@ exceptions_module.AuthError = AuthError
 exceptions_module.NetworkError = NetworkError
 exceptions_module.ProviderError = ProviderError
 exceptions_module.ValidationError = ValidationError
+exceptions_module.ConfigError = ConfigError
 exceptions_module.RateLimitError = RateLimitError
 exceptions_module.ServiceUnavailableError = ServiceUnavailableError
 exceptions_module.NotFoundError = NotFoundError

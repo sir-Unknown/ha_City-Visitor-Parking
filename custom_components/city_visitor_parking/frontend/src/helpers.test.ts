@@ -4,6 +4,7 @@ import {
   DOMAIN,
   buildPermitTitleMap,
   canEditReservationStart,
+  errorMessage,
   filterDomainDevices,
   filterDomainDevicesForEntry,
   getConfigEntryId,
@@ -17,6 +18,23 @@ const entries: PermitEntry[] = [
   { entry_id: "entry-b", title: "Office - 222" },
   { entry_id: "entry-c", title: null },
 ];
+
+describe("errorMessage", () => {
+  const translate = (key: string): string => `translated ${key}`;
+
+  it("shows refused input without the prefix of Home Assistant", () => {
+    const err = {
+      code: "service_validation_error",
+      message: "Validation error: Unknown reservation.",
+    };
+    expect(errorMessage(err, "failed", translate)).toBe("Unknown reservation.");
+  });
+
+  it("falls back to the translation when no message is left", () => {
+    const err = { message: "Validation error: " };
+    expect(errorMessage(err, "failed", translate)).toBe("translated failed");
+  });
+});
 
 describe("resolvePermitLabelsByDevice", () => {
   it("labels each device with the title of its own config entry", () => {
