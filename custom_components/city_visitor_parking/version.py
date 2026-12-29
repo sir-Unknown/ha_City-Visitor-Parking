@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import importlib.metadata
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.loader import async_get_integration
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-_VERSION_CACHE_KEY = f"{DOMAIN}_versions"
+_VERSION_CACHE_KEY: Final[HassKey[tuple[str, str]]] = HassKey(f"{DOMAIN}_versions")
 
 
 async def async_get_versions(hass: HomeAssistant) -> tuple[str, str]:

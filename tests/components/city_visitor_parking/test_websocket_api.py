@@ -524,7 +524,7 @@ def _first_result(connection: _FakeConnection) -> dict[str, object]:
 
 def _first_error(connection: _FakeConnection) -> dict[str, object]:
     """Return the first websocket error payload."""
-    return cast("dict[str, object]", connection.errors[0])
+    return connection.errors[0]
 
 
 def _create_entry(options: dict[str, object] | None = None) -> MockConfigEntry:

@@ -18,9 +18,10 @@ from .const import AUTH_RETRY_DELAYS, CONF_PERMIT_ID, DOMAIN
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import CALLBACK_TYPE, HomeAssistant
     from pycityvisitorparking.provider.base import BaseProvider
+
+    from .runtime_data import CityVisitorParkingConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +39,9 @@ _AUTH_RETRIES: Final[HassKey[dict[str, _AuthRetry]]] = HassKey(f"{DOMAIN}_auth_r
 
 
 @callback
-def async_schedule_auth_retry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_schedule_auth_retry(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
+) -> None:
     """Reload the entry later, because a refused login may be temporary.
 
     Home Assistant does not try again by itself after an authentication failure,
@@ -79,19 +82,23 @@ def async_schedule_auth_retry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 @callback
-def async_clear_auth_retry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def async_clear_auth_retry(
+    hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
+) -> None:
     """Forget the retries of an entry that works again or is removed."""
     retry = hass.data.get(_AUTH_RETRIES, {}).pop(entry.entry_id, None)
     if retry is not None and retry.cancel is not None:
         retry.cancel()
 
 
-def has_stored_credentials(entry: ConfigEntry) -> bool:
+def has_stored_credentials(entry: CityVisitorParkingConfigEntry) -> bool:
     """Return whether the entry carries credentials usable for a login."""
     return bool(entry.data.get(CONF_USERNAME)) and bool(entry.data.get(CONF_PASSWORD))
 
 
-async def async_provider_login(entry: ConfigEntry, provider: BaseProvider) -> None:
+async def async_provider_login(
+    entry: CityVisitorParkingConfigEntry, provider: BaseProvider
+) -> None:
     """Authenticate a provider with the credentials stored on the config entry.
 
     Shared by initial setup and by the runtime recovery path in the

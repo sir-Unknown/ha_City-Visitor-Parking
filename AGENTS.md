@@ -153,6 +153,7 @@ The repository currently relies on GitHub Actions workflows for validation, labe
 - Marketplace validation using `hacs/action`
 - Hassfest validation using `home-assistant/actions/hassfest`
 - Python quality checks
+- Python type checks (a step of the `Python tests` job)
 - Python tests
 - Frontend quality checks
 - Release policy validation
@@ -216,6 +217,7 @@ Preferred commands:
 - `uv run --only-group dev ruff check .`
 - `uv run --only-group dev ruff format --check .`
 - `uv sync --group test --no-install-project`
+- `uv run mypy custom_components/city_visitor_parking`: the strict checks of Home Assistant Core, also run in CI. Use `CityVisitorParkingConfigEntry` instead of `ConfigEntry` for entries of this integration.
 - `uv run pytest tests/components/city_visitor_parking`
 
 ### Frontend workflow
