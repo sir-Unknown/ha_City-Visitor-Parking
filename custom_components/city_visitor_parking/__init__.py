@@ -12,7 +12,9 @@ import probatio as vol
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import CONF_RESOURCE_TYPE_WS, LOVELACE_DATA
 from homeassistant.components.lovelace.resources import ResourceStorageCollection
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
 from homeassistant.const import CONF_ID, CONF_TYPE, CONF_URL, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -22,15 +24,20 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_when_setup
 from homeassistant.util import slugify
-from pycityvisitorparking import AuthError, NetworkError
+from pycityvisitorparking import AuthError
 from pycityvisitorparking.exceptions import (
     PyCityVisitorParkingError,
-    ServiceUnavailableError,
+    ValidationError,
 )
 
-from .auth import async_provider_login
+from .auth import (
+    async_clear_auth_retry,
+    async_provider_login,
+    async_schedule_auth_retry,
+)
 from .client import async_create_client
 from .config_flow import async_load_providers, build_unique_id
 from .const import (
@@ -53,7 +60,9 @@ from .const import (
 )
 from .coordinator import (
     CityVisitorParkingCoordinator,
+    async_clear_outage,
     async_create_permit_issue,
+    async_report_outage,
     permit_not_found_issue_id,
 )
 from .helpers import get_attr, normalize_override_windows, normalize_parking_area_ids
@@ -64,6 +73,7 @@ from .version import async_get_versions, build_log_block
 from .websocket_api import async_setup_websocket
 
 if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry, ConfigEntryChange
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.typing import ConfigType
     from pycityvisitorparking.provider.base import BaseProvider
@@ -163,6 +173,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _LOGGER.debug("Setting up services and websocket API")
     await async_setup_services(hass)
     await async_setup_websocket(hass)
+
+    @callback
+    def _async_entry_changed(_change: ConfigEntryChange, entry: ConfigEntry) -> None:
+        """Remove the repairs about a failing service or permit of a disabled entry.
+
+        Home Assistant only calls async_unload_entry for a loaded entry, while
+        these repairs can also come from a setup that failed.
+        """
+        if entry.domain == DOMAIN and entry.disabled_by:
+            async_clear_outage(hass, entry)
+            ir.async_delete_issue(
+                hass, DOMAIN, permit_not_found_issue_id(entry.entry_id)
+            )
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed)
     return True
 
 
@@ -320,17 +345,22 @@ async def async_setup_entry(
     try:
         await async_provider_login(entry, provider)
     except AuthError as err:
+        async_schedule_auth_retry(hass, entry)
         raise ConfigEntryAuthFailed from err
-    except (NetworkError, ServiceUnavailableError) as err:
-        raise ConfigEntryNotReady from err
     except PyCityVisitorParkingError as err:
         if err.error_code == ERROR_CODE_PERMIT_NOT_FOUND:
             # A provider may reject the entry's permit at login already. Handle it
             # like a refresh that finds the permit gone: a repair, and retries, so
             # the entry recovers when the permit is active again.
             async_create_permit_issue(hass, entry)
-            raise ConfigEntryNotReady from err
-        raise ConfigEntryError from err
+        elif isinstance(err, ValidationError):
+            # The entry's own settings are not accepted; trying again cannot help.
+            raise ConfigEntryError from err
+        else:
+            # Any other failure may be temporary, such as an outage or too many
+            # requests. Home Assistant waits longer between each new attempt.
+            async_report_outage(hass, entry)
+        raise ConfigEntryNotReady from err
 
     await _async_replace_login_code_permit_id(hass, entry, provider)
 
@@ -447,7 +477,9 @@ async def async_unload_entry(
 async def async_remove_entry(
     hass: HomeAssistant, entry: CityVisitorParkingConfigEntry
 ) -> None:
-    """Remove the entry's repair issue when the entry is deleted."""
+    """Remove the entry's repair issues and login retry when it is deleted."""
+    async_clear_auth_retry(hass, entry)
+    async_clear_outage(hass, entry)
     ir.async_delete_issue(hass, DOMAIN, permit_not_found_issue_id(entry.entry_id))
     ir.async_delete_issue(hass, DOMAIN, permit_id_replaced_issue_id(entry.entry_id))
 

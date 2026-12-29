@@ -35,7 +35,7 @@
       },
       "reauth_confirm": {
         "title": "Reauthenticate",
-        "description": "Update your credentials for {name}.",
+        "description": "The login for {name} was refused. If your password has changed, enter the new one.\n\nIf nothing has changed, there may have been too many requests in a short time. Waiting a few minutes can solve this. The integration also tries again by itself, three times in about 35 minutes. If that works, this request disappears.",
         "data": {
           "username": "Username",
           "password": "Password"
@@ -64,7 +64,7 @@
     "error": {
       "cannot_connect": "Unable to connect. Check your network connection and try again.",
       "invalid_municipality": "Unknown municipality. Choose a municipality from the list or enter a matching name.",
-      "invalid_auth": "Invalid credentials.",
+      "invalid_auth": "The login was refused. Check your username and password. If they are correct, there may have been too many requests: wait a few minutes and try again.",
       "no_permits": "No permits were found for this account.",
       "rate_limit": "Too many requests to the provider. Please wait a moment and try again.",
       "service_unavailable": "The provider is temporarily unavailable. Please try again later.",
@@ -426,6 +426,10 @@
     "paid_parking_renamed": {
       "title": "Paid parking values renamed",
       "description": "The **Paid parking** sensor now reports `paid` instead of `chargeable`, and its attribute `is_chargeable_now` is now `is_paid_now`. The `get_status` action now returns `paid_hours` instead of `zone_validity` and `is_paid_now` instead of `is_chargeable_now`.\n\nUpdate automations, scripts and templates that use the old values. You can then ignore this repair."
+    },
+    "service_not_working": {
+      "title": "The parking service for {name} is not working",
+      "description": "Home Assistant cannot get data for **{name}**. The visitor parking service may be down. Until it works again, the entities are unavailable and starting, changing or ending reservations may fail. Use the website or app of your municipality to check or arrange your parking.\n\nThis message disappears by itself once the service works again. If the website of your municipality works but this message stays, reload the integration."
     },
     "permit_not_found": {
       "title": "Permit of {name} is no longer available",

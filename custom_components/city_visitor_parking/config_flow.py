@@ -262,7 +262,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
         """Validate credentials and move to the next step."""
         errors: dict[str, str] = {}
         if user_input is None:
-            return self.async_show_form(step_id=step_id, data_schema=_AUTH_SCHEMA)
+            return self._show_auth_form(step_id, user_input, errors)
 
         username = cast("str", user_input[CONF_USERNAME])
         password = cast("str", user_input[CONF_PASSWORD])
@@ -278,9 +278,7 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
             else None,
         )
         if errors:
-            return self.async_show_form(
-                step_id=step_id, data_schema=_AUTH_SCHEMA, errors=errors
-            )
+            return self._show_auth_form(step_id, user_input, errors)
 
         if self._reauth_entry is not None:
             return self.async_update_reload_and_abort(
@@ -290,6 +288,33 @@ class CityVisitorParkingConfigFlow(config_entries.ConfigFlow):
             )
 
         return await self._async_select_permit(permits)
+
+    def _show_auth_form(
+        self,
+        step_id: str,
+        user_input: Mapping[str, object] | None,
+        errors: dict[str, str],
+    ) -> config_entries.ConfigFlowResult:
+        """Show the credential form with the username filled in, never the password."""
+        # A retry keeps what was typed; a fresh reauth form starts from the
+        # username stored on the entry, which stays the same across reauths.
+        username = (
+            user_input.get(CONF_USERNAME)
+            if user_input is not None
+            else self._reauth_entry.data.get(CONF_USERNAME)
+            if self._reauth_entry is not None
+            else None
+        )
+        suggested_values: dict[str, object] = {}
+        if username:
+            suggested_values[CONF_USERNAME] = username
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(
+                _AUTH_SCHEMA, suggested_values
+            ),
+            errors=errors,
+        )
 
     def _show_user_form(
         self, user_input: Mapping[str, object] | None, errors: dict[str, str]
