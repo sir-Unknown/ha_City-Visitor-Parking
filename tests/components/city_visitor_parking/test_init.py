@@ -25,8 +25,10 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.translation import async_get_translations
 from pycityvisitorparking.exceptions import (
     AuthError,
+    NetworkError,
     ProviderError,
     RateLimitError,
     ServiceUnavailableError,
@@ -462,6 +464,75 @@ async def test_async_setup_entry_permit_not_found_at_login(
     )
     assert issue is not None
     assert issue.translation_placeholders == {"name": entry.title}
+
+
+@pytest.mark.parametrize("at_login", [True, False])
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (AuthError("refused"), "login_refused"),
+        (NetworkError("no route"), "service_failed"),
+        (ProviderError("gone", error_code="permit_not_found"), "permit_unavailable"),
+    ],
+)
+async def test_setup_failure_has_a_translated_reason(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    error: Exception,
+    translation_key: str,
+    at_login: bool,
+) -> None:
+    """The entry shows a translated reason, at login and at the first update."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    provider = _refusing_provider(monkeypatch, [error if at_login else None] * 2)
+    provider.fetch_all.side_effect = error
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.error_reason_translation_key == translation_key
+    for language in ("en", "nl"):
+        messages = await async_get_translations(
+            hass, language, "exceptions", [DOMAIN], config_flow=False
+        )
+        assert messages[f"component.{DOMAIN}.exceptions.{translation_key}.message"]
+
+
+@pytest.mark.parametrize("at_login", [True, False])
+async def test_refused_login_keeps_the_error_code_in_the_log(
+    hass: HomeAssistant,
+    monkeypatch: MonkeyPatch,
+    caplog: LogCaptureFixture,
+    at_login: bool,
+) -> None:
+    """The code tells the causes of a refusal apart, so translating must not hide it."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    error = AuthError("status 429, code pv111")
+    provider = _refusing_provider(monkeypatch, [error if at_login else None] * 2)
+    provider.fetch_all.side_effect = error
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("status 429, code pv111" in message for message in warnings)
+
+
+async def test_rejected_settings_have_a_translated_reason(
+    hass: HomeAssistant, monkeypatch: MonkeyPatch
+) -> None:
+    """Settings the provider refuses are explained in the user's language."""
+    entry = _create_entry()
+    entry.add_to_hass(hass)
+    _refusing_provider(monkeypatch, [ValidationError("bad url")])
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert entry.error_reason_translation_key == "settings_rejected"
 
 
 async def test_update_listener_reloads_on_override_change(
