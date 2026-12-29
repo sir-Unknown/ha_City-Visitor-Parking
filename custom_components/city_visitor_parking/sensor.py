@@ -337,6 +337,9 @@ class PaidParkingSensor(_PaidParkingWindowSensor):
 
     _entity_key = "paid_parking"
     _attr_translation_key: str | None = "paid_parking"
+    _attr_device_class: SensorDeviceClass | None = SensorDeviceClass.ENUM
+    # Home Assistant reads the list and never changes it.
+    _attr_options: list[str] | None = [STATE_PAID, STATE_FREE]  # noqa: RUF012
 
     def _update_from_coordinator(self) -> None:
         """Update the sensor from coordinator data."""
