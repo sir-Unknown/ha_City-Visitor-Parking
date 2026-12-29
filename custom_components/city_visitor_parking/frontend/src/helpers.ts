@@ -467,6 +467,9 @@ export const resolvePermitLabelsByDevice = (
   return labels;
 };
 
+/** What Home Assistant puts before the message of refused input, always in English. */
+const VALIDATION_ERROR_PREFIX = /^Validation error: /;
+
 /** Extracts the best available error message, falling back to a translation key. */
 export const errorMessage = (
   err: unknown,
@@ -477,7 +480,9 @@ export const errorMessage = (
     (err as { message?: unknown })?.message,
     (err as { data?: { message?: unknown } })?.data?.message,
   ]) {
-    if (typeof msg === "string" && msg.trim()) return msg;
+    if (typeof msg !== "string") continue;
+    const text = msg.replace(VALIDATION_ERROR_PREFIX, "").trim();
+    if (text) return text;
   }
   return localizeFn(fallbackKey);
 };

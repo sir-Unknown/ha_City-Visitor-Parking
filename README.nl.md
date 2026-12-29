@@ -38,6 +38,8 @@
 
 Met **City Visitor Parking** beheer je bezoekersparkeervergunningen van ondersteunde Nederlandse gemeenten.
 
+In veel Nederlandse steden is parkeren op straat betaald. Bewoners kunnen bij hun gemeente vaak een bezoekersvergunning krijgen: ze melden het kenteken van hun bezoek aan voor de duur van het bezoek, meestal tegen een lager tarief of vanuit een jaarlijks aantal uren. Normaal doe je dat op de website of in de app van de gemeente.
+
 Met deze integratie kun je:
 
 - een parkeersessie starten, wijzigen en stoppen

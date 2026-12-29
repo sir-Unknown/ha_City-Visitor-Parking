@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from pycityvisitorparking import ProviderError
 from pycityvisitorparking.exceptions import (
     AuthError,
+    ConfigError,
     ErrorCode,
     NetworkError,
     NotFoundError,
@@ -154,6 +155,17 @@ def _favorite_error_key(err: PyCityVisitorParkingError, detail_present: bool) ->
     return _error_key(err, "favorite", detail_present)
 
 
+def _error_class(err: PyCityVisitorParkingError) -> type[HomeAssistantError]:
+    """Return the exception to raise: input the user can correct, or a failure.
+
+    A ``ConfigError`` is a validation error of the entry's settings, not of the
+    fields of the service call.
+    """
+    if isinstance(err, ValidationError) and not isinstance(err, ConfigError):
+        return ServiceValidationError
+    return HomeAssistantError
+
+
 def _raise_reservation_error(
     err: PyCityVisitorParkingError,
     *,
@@ -175,7 +187,7 @@ def _raise_reservation_error(
             pycvp_version=pycvp_version,
         ),
     )
-    raise HomeAssistantError(
+    raise _error_class(err)(
         translation_domain=DOMAIN,
         translation_key=_reservation_error_key(err, detail is not None),
         translation_placeholders={"detail": detail} if detail else None,
@@ -219,7 +231,7 @@ def _raise_favorite_error(
             pycvp_version=pycvp_version,
         ),
     )
-    raise HomeAssistantError(
+    raise _error_class(err)(
         translation_domain=DOMAIN,
         translation_key=_favorite_error_key(err, detail is not None),
         translation_placeholders={"detail": detail} if detail else None,
@@ -519,7 +531,7 @@ async def _raise_start_failure(
             runtime.provider_config.provider_id,
             detail or type(err).__name__,
         )
-        raise HomeAssistantError(
+        raise _error_class(err)(
             translation_domain=DOMAIN,
             translation_key=(
                 "reservation_start_rejected_detail"

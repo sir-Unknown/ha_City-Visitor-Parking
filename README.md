@@ -38,6 +38,8 @@
 
 With **City Visitor Parking**, you can manage visitor parking permits for supported Dutch municipalities.
 
+In many Dutch cities, parking on the street is paid. Residents can often get a visitor parking permit from their municipality: they register the license plate of a visitor for the time of the visit, usually at a lower rate or from a yearly number of hours. You normally do this on the website or in the app of the municipality.
+
 With this integration, you can:
 
 - start, update, and stop a parking session

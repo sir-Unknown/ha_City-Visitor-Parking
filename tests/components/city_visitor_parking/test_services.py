@@ -18,6 +18,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.util import dt as dt_util
 from pycityvisitorparking import AuthError, NetworkError, ProviderError, ValidationError
 from pycityvisitorparking.exceptions import (
+    ConfigError,
     ErrorCode,
     NotFoundError,
     PyCityVisitorParkingError,
@@ -812,7 +813,7 @@ async def test_update_reservation_provider_error(
 async def test_update_reservation_validation_error(
     hass: HomeAssistant, pv_library: ModuleType
 ) -> None:
-    """Validation errors should raise HomeAssistantError."""
+    """Input the provider refuses should raise ServiceValidationError."""
     await async_setup_services(hass)
 
     _, device, provider = _create_entry_with_device(hass, "permit1")
@@ -822,7 +823,7 @@ async def test_update_reservation_validation_error(
     start = datetime.now(UTC)
     end = start + timedelta(hours=1)
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
             SERVICE_UPDATE_RESERVATION,
@@ -834,6 +835,53 @@ async def test_update_reservation_validation_error(
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("err", "is_input_error"),
+    [
+        (ValidationError("not found"), True),
+        (ConfigError("no base_url"), False),
+        (ProviderError("refused", error_code=ErrorCode.PROVIDER_REJECTED), False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        (
+            SERVICE_START_RESERVATION,
+            {
+                ATTR_LICENSE_PLATE: "AB1234",
+                ATTR_START_TIME: "2026-01-01T12:00:00+00:00",
+                ATTR_END_TIME: "2026-01-01T13:00:00+00:00",
+            },
+        ),
+        (SERVICE_END_RESERVATION, {ATTR_RESERVATION_ID: "res1"}),
+        (SERVICE_ADD_FAVORITE, {ATTR_LICENSE_PLATE: "AB1234"}),
+        (SERVICE_REMOVE_FAVORITE, {ATTR_FAVORITE_ID: "fav1"}),
+    ],
+)
+async def test_only_refused_input_is_a_validation_error(
+    hass: HomeAssistant,
+    service: str,
+    data: dict[str, str],
+    err: Exception,
+    is_input_error: bool,
+) -> None:
+    """The user can correct refused input, but not a failure of the service."""
+    await async_setup_services(hass)
+    _entry, device, provider = _create_entry_with_device(hass, "permit1")
+    getattr(provider, service).side_effect = err
+
+    with (
+        freeze_time("2026-01-01T11:00:00+00:00"),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            DOMAIN, service, {ATTR_DEVICE_ID: device.id, **data}, blocking=True
+        )
+
+    assert isinstance(exc_info.value, ServiceValidationError) is is_input_error
 
 
 async def test_service_end_reservation_calls_provider(hass: HomeAssistant) -> None:
