@@ -68,6 +68,8 @@ jobs:
       - name: Run hassfest validation
         uses: home-assistant/actions/hassfest@f6f29a7ee3fa0eccadf3620a7b9ee00ab54ec03b # master
 
+  # The Marketplace validation action is hacs/action. The branch ruleset requires
+  # this check by its name: change both together, or no pull request can merge.
   hacs:
     name: Integration metadata (HACS)
     needs: [python_quality]
@@ -81,7 +83,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Run HACS validation
+      - name: Run Marketplace validation
         uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
         with:
           category: integration
